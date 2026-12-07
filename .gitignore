@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.sqlite3*
+.env*
+!.env.example
+node_modules/
+.next/
+*.tsbuildinfo
+
+# Duplicate downloads of the supplied simulation fixtures
+/consumption (*).csv
+/predictions (*).csv
+/medgrid_ml_starter (*).zip
