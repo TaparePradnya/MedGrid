@@ -11,3 +11,6 @@ node_modules/
 /consumption (*).csv
 /predictions (*).csv
 /medgrid_ml_starter (*).zip
+
+# Local runtime persistence
+server/data/

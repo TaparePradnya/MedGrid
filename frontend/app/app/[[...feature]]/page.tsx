@@ -1,3 +1,16 @@
 import Workspace from '../../workspace'
-import {notFound} from 'next/navigation'
-export default async function Page({params}:{params:Promise<{feature?:string[]}>}){const path=(await params).feature||[];if(path.length>1||path.length&&!['inventory','forecasts','expiry','transfers','procurement','network','simulation','alerts','admin'].includes(path[0]))notFound();return <Workspace feature={path[0]||'dashboard'}/>}
+import { notFound } from 'next/navigation'
+
+export default async function Page({
+  params,
+}: {
+  params: Promise<{ feature?: string[] }>
+}) {
+  const path = (await params).feature || []
+  const raw = path[0] || 'dashboard'
+  const feature = raw === 'forecasts' ? 'forecasting' : raw
+  if (path.length > 1 || (path.length === 1 && !['inventory', 'forecasting', 'alerts'].includes(feature))) {
+    notFound()
+  }
+  return <Workspace feature={feature} />
+}

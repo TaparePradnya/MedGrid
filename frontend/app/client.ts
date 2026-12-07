@@ -1,13 +1,34 @@
 'use client'
-import {createClient} from '@supabase/supabase-js'
-const url=process.env.NEXT_PUBLIC_SUPABASE_URL,key=process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
-export const auth=url&&key?createClient(url,key).auth:null
-export async function api(path:string,body?:unknown){
- const demo=sessionStorage.getItem('medgrid-persona')
- const token=demo?'demo-'+demo:(await auth?.getSession())?.data.session?.access_token
- if(!token)throw Error('Sign in to open the workspace.')
- const response=await fetch((process.env.NEXT_PUBLIC_API_URL||'http://localhost:8000')+'/v1/'+path,{method:body?'POST':'GET',cache:'no-store',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json','Idempotency-Key':crypto.randomUUID()}:{})},body:body?JSON.stringify(body):undefined})
- const result=await response.json()
- if(!response.ok)throw Error(result.error?.message||'Request failed ('+response.status+')')
- return result
+import { createClient, SupabaseClient } from '@supabase/supabase-js'
+
+const url = process.env.NEXT_PUBLIC_SUPABASE_URL || ''
+const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || ''
+
+export const supabaseClient: SupabaseClient | null =
+  url && key ? createClient(url, key) : null
+
+export const auth = supabaseClient ? supabaseClient.auth : null
+
+const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+
+export async function api<T = any>(
+  path: string,
+  options?: { method?: string; body?: unknown }
+): Promise<T> {
+  const method = options?.method || (options?.body !== undefined ? 'POST' : 'GET')
+  const headers: Record<string, string> = {}
+  if (options?.body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+  }
+  const res = await fetch(`${API_BASE}/api/${path}`, {
+    method,
+    cache: 'no-store',
+    headers,
+    body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
+  })
+  const data = await res.json().catch(() => ({}))
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`)
+  }
+  return data as T
 }

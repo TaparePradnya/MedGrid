@@ -1,0 +1,68 @@
+name: medgrid
+
+services:
+  ml_service:
+    build:
+      context: .
+      dockerfile: ml_service/Dockerfile
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${ML_PORT:-8001}:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health', timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+      start_period: 15s
+
+  api:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    init: true
+    restart: unless-stopped
+    environment:
+      PORT: 8000
+      FRONTEND_ORIGIN: http://localhost:${WEB_PORT:-3100}
+      ML_SERVICE_URL: http://ml_service:8001
+      SUPABASE_URL: "${SUPABASE_URL:-}"
+      SUPABASE_SERVICE_ROLE_KEY: "${SUPABASE_SERVICE_ROLE_KEY:-}"
+      BREVO_API_KEY: "${BREVO_API_KEY:-}"
+      BREVO_SENDER_EMAIL: "${BREVO_SENDER_EMAIL:-alerts@medgrid.local}"
+      BREVO_SENDER_NAME: "${BREVO_SENDER_NAME:-MedGrid Smart Inventory}"
+      BREVO_ALERT_RECIPIENT: "${BREVO_ALERT_RECIPIENT:-}"
+      EXPIRY_WARNING_DAYS: "${EXPIRY_WARNING_DAYS:-30}"
+    ports:
+      - "127.0.0.1:${API_PORT:-8100}:8000"
+    volumes:
+      - ./server/data:/app/server/data
+    depends_on:
+      ml_service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:8000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+      start_period: 15s
+
+  frontend:
+    build:
+      context: frontend
+      args:
+        NEXT_PUBLIC_API_URL: http://localhost:${API_PORT:-8100}
+        NEXT_PUBLIC_SUPABASE_URL: "${SUPABASE_URL:-}"
+        NEXT_PUBLIC_SUPABASE_ANON_KEY: "${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}"
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${WEB_PORT:-3100}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/app').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 10s
+      timeout: 4s
+      retries: 10

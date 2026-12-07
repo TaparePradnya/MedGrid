@@ -1,0 +1,12 @@
+**
+!server/
+!server/package.json
+!server/package-lock.json
+!server/src/
+!server/src/*.js
+!ml_service/
+!ml_service/*.py
+!ml_service/requirements.txt
+!ml_service/demand_model.pkl
+!consumption.csv
+!predictions.csv
