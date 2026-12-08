@@ -10,7 +10,9 @@ const DATA_DIR = path.resolve(__dirname, '../data');
 const LOCAL_DB_PATH = path.join(DATA_DIR, 'local_db.json');
 const ROOT_DIR = path.resolve(__dirname, '../..');
 
-export const isSupabaseConfigured = Boolean(config.supabaseUrl && config.supabaseServiceRoleKey);
+export const isSupabaseConfigured = Boolean(
+  /^https?:\/\//i.test(config.supabaseUrl) && config.supabaseServiceRoleKey
+);
 
 export const supabase = isSupabaseConfigured
   ? createClient(config.supabaseUrl, config.supabaseServiceRoleKey, {
@@ -183,9 +185,23 @@ function saveLocalDb() {
     const snapshot = JSON.stringify(localCache);
     writeInFlight = writeInFlight
       .then(() => fs.promises.mkdir(DATA_DIR, { recursive: true }))
-      .then(() => fs.promises.writeFile(LOCAL_DB_PATH, snapshot))
+      .then(() => fs.promises.writeFile(LOCAL_DB_PATH + '.tmp', snapshot))
+      .then(() => fs.promises.rename(LOCAL_DB_PATH + '.tmp', LOCAL_DB_PATH))
       .catch((err) => console.error('Failed to persist local_db.json:', err.message));
   }, 100);
+}
+
+// Request bounded pages in a stable order, including when the provider caps a page.
+async function readAllPages(queryForPage) {
+  const rows = [];
+  const size = 500;
+  while (true) {
+    const { data, error } = await queryForPage().range(rows.length, rows.length + size - 1);
+    if (error?.code === 'PGRST103' && rows.length) return rows;
+    if (error) throw error;
+    if (!data?.length) return rows;
+    rows.push(...data);
+  }
 }
 
 export const db = {
@@ -357,13 +373,10 @@ export const db = {
   async getAllRecentTransactions(days = 45) {
     const cutoff = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
     if (supabase) {
-      const { data, error } = await supabase
-        .from('transactions')
+      return readAllPages(() => supabase.from('transactions')
         .select('facility_id,medicine_id,requested_qty,quantity,closing_stock,transaction_date')
         .gte('transaction_date', cutoff)
-        .order('transaction_date', { ascending: true });
-      if (error) throw error;
-      return data || [];
+        .order('transaction_date').order('id'));
     }
     return loadLocalDb()
       .transactions.filter((t) => t.transaction_date >= cutoff)
@@ -372,10 +385,8 @@ export const db = {
 
   async getForecasts(facilityId, medicineId) {
     if (supabase) {
-      let q = supabase.from('forecasts').select('*').order('forecast_date', { ascending: true });
-      if (facilityId) q = q.eq('facility_id', facilityId);
-      if (medicineId) q = q.eq('medicine_id', medicineId);
-      const { data, error } = await q;
+      const {data,error} = await supabase.rpc('current_forecasts', {
+        facility:facilityId || null, medicine:medicineId || null});
       if (error) throw error;
       return data || [];
     }
@@ -387,12 +398,10 @@ export const db = {
   },
 
   async replaceForecasts(facilityId, medicineId, rows) {
+    if (!rows.length) throw new Error('Empty forecast run');
     if (supabase) {
-      await supabase.from('forecasts').delete().eq('facility_id', facilityId).eq('medicine_id', medicineId);
-      if (rows.length > 0) {
-        const { error } = await supabase.from('forecasts').insert(rows);
-        if (error) throw error;
-      }
+      const {error} = await supabase.rpc('publish_forecasts', {payload:rows, facility:facilityId, medicine:medicineId});
+      if (error) throw error;
       return rows;
     }
     const store = loadLocalDb();
@@ -406,14 +415,10 @@ export const db = {
   },
 
   async replaceAllForecasts(rows) {
+    if (!rows.length) throw new Error('Empty forecast run');
     if (supabase) {
-      for (let i = 0; i < rows.length; i += 500) {
-        const chunk = rows.slice(i, i + 500);
-        const { error } = await supabase
-          .from('forecasts')
-          .upsert(chunk, { onConflict: 'facility_id,medicine_id,as_of_date,forecast_date,model_version' });
-        if (error) throw error;
-      }
+      const {error} = await supabase.rpc('publish_forecasts', {payload:rows, facility:null, medicine:null});
+      if (error) throw error;
       return rows;
     }
     const store = loadLocalDb();
@@ -440,7 +445,7 @@ export const db = {
         .from('notifications')
         .select('*')
         .eq('dedupe_key', notif.dedupe_key)
-        .eq('status', 'open')
+        .in('status', ['open','acknowledged']).limit(1)
         .maybeSingle();
       if (existing) return { created: false, notification: existing };
 
@@ -453,7 +458,7 @@ export const db = {
     }
     const store = loadLocalDb();
     const existing = store.notifications.find(
-      (n) => n.dedupe_key === notif.dedupe_key && n.status === 'open'
+      (n) => n.dedupe_key === notif.dedupe_key && n.status !== 'resolved'
     );
     if (existing) return { created: false, notification: existing };
     const created = {
@@ -481,22 +486,28 @@ export const db = {
     return item;
   },
 
-  async resolveNotificationByDedupeKey(dedupeKey) {
+  async resolveNotificationsByDedupeKeys(keys) {
+    if (!keys.length) return;
+    const timestamp = new Date().toISOString();
     if (supabase) {
-      await supabase
-        .from('notifications')
-        .update({ status: 'resolved', acknowledged_at: new Date().toISOString() })
-        .eq('dedupe_key', dedupeKey)
-        .eq('status', 'open');
+      for (let i = 0; i < keys.length; i += 100) {
+        const { error } = await supabase.from('notifications')
+          .update({ status: 'resolved', resolved_at: timestamp })
+          .in('dedupe_key', keys.slice(i, i + 100))
+          .in('status', ['open','acknowledged']);
+        if (error) throw error;
+      }
       return;
     }
-    const store = loadLocalDb();
-    for (const n of store.notifications) {
-      if (n.dedupe_key === dedupeKey && n.status === 'open') {
+    const healthy = new Set(keys);
+    let changed = false;
+    for (const n of loadLocalDb().notifications) {
+      if (n.status !== 'resolved' && healthy.has(n.dedupe_key)) {
         n.status = 'resolved';
-        n.acknowledged_at = new Date().toISOString();
+        n.resolved_at = timestamp;
+        changed = true;
       }
     }
-    saveLocalDb();
+    if (changed) saveLocalDb();
   },
 };

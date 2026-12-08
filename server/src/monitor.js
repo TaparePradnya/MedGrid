@@ -2,6 +2,8 @@ import { config } from './config.js';
 import { db } from './db.js';
 import { sendAlertEmail } from './brevo.js';
 
+import { stockTotals } from './stock.js';
+
 let isRunning = false;
 
 async function triggerAlert(payload) {
@@ -46,16 +48,13 @@ export async function runStockMonitor() {
     const medMap = new Map(medicines.map((m) => [m.code, m]));
 
     // 1. Aggregate stock per (facility_id, medicine_id) and check min_stock_limit
-    const stockByPair = new Map();
     const today = new Date();
+    const stockByPair = stockTotals(inventory,today.toISOString().slice(0,10));
     const expiryCutoff = new Date(today.getTime() + config.expiryWarningDays * 86400000)
       .toISOString()
       .slice(0, 10);
 
     for (const item of inventory) {
-      const key = `${item.facility_id}::${item.medicine_id}`;
-      stockByPair.set(key, (stockByPair.get(key) || 0) + Number(item.quantity || 0));
-
       // 2. Check upcoming expiry dates
       if (Number(item.quantity) > 0 && item.expiry_date && item.expiry_date <= expiryCutoff) {
         const med = medMap.get(item.medicine_id);
@@ -78,6 +77,7 @@ export async function runStockMonitor() {
       }
     }
 
+    const healthyKeys = [];
     for (const [key, totalStock] of stockByPair.entries()) {
       const [facilityId, medicineId] = key.split('::');
       const med = medMap.get(medicineId);
@@ -97,9 +97,11 @@ export async function runStockMonitor() {
         });
         if (alert) createdAlerts.push(alert);
       } else {
-        await db.resolveNotificationByDedupeKey(dedupeKey);
+        healthyKeys.push(dedupeKey);
       }
     }
+
+    await db.resolveNotificationsByDedupeKeys(healthyKeys);
 
     // 3. Check ML-predicted shortages from forecasts table
     const shortageByPair = new Map();

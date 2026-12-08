@@ -91,11 +91,7 @@ alter table public.transactions enable row level security;
 alter table public.forecasts enable row level security;
 alter table public.notifications enable row level security;
 
-create policy "Allow read medicines" on public.medicines for select using (true);
-create policy "Allow read inventory" on public.inventory for select using (true);
-create policy "Allow read transactions" on public.transactions for select using (true);
-create policy "Allow read forecasts" on public.forecasts for select using (true);
-create policy "Allow read notifications" on public.notifications for select using (true);
+-- Apply forecast_access.sql after this file to enable facility-scoped reads and publication.
 
 -- Enable Supabase Realtime for live dashboard updates
 alter publication supabase_realtime add table public.medicines;
