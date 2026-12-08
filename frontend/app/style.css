@@ -147,6 +147,9 @@ h1,h2,h3{line-height:1.15;letter-spacing:-.03em;color:var(--text-main);margin:0}
  gap:4vw;
  align-items:center;
  padding:7vh max(5vw,24px);
+ max-width:1280px;
+ margin-inline:auto;
+ width:100%;
 }
 .hero h1{font-size:clamp(40px,5.6vw,72px);margin:14px 0}
 .hero em{color:var(--blue);font-style:normal}
@@ -167,8 +170,33 @@ h1,h2,h3{line-height:1.15;letter-spacing:-.03em;color:var(--text-main);margin:0}
 .scene-ready svg g,.scene-ready svg>circle,.scene-ready svg>text{opacity:0}
 .network svg{width:100%;max-width:100%;height:auto;display:block;border-radius:16px}
 .caption{display:flex;justify-content:space-between;font:12px monospace;color:var(--text-muted);padding-top:12px}
-.landing section:not(.hero){padding:42px max(5vw,24px);border-top:1px solid var(--border-subtle)}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:16px}
+.landing section:not(.hero){padding:64px max(5vw,24px);border-top:1px solid var(--border-subtle);max-width:1280px;margin-inline:auto;width:100%}
+.landing section:not(.hero) h2{font-size:clamp(24px,3vw,34px);letter-spacing:-0.02em;margin:8px 0 28px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:20px;align-items:stretch}
+.cards article{
+ background:var(--glass-card);
+ border:1px solid var(--glass-border);
+ border-radius:18px;
+ padding:24px;
+ backdrop-filter:blur(16px);
+ -webkit-backdrop-filter:blur(16px);
+ box-shadow:0 8px 24px rgba(24,58,114,.06);
+ display:flex;
+ flex-direction:column;
+ gap:10px;
+ transition:transform .2s ease,box-shadow .2s ease;
+}
+.cards article:hover{transform:translateY(-2px);box-shadow:0 14px 32px rgba(24,58,114,.10)}
+.card-step{
+ font:700 12px/1 monospace;
+ color:var(--blue);
+ background:var(--sky-soft);
+ padding:5px 10px;
+ border-radius:999px;
+ align-self:flex-start;
+}
+.cards article h3{margin:2px 0 0;font-size:17px;color:var(--text-main)}
+.cards article p{margin:0;font-size:14px;line-height:1.6;color:var(--text-muted)}
 
 /* App Shell: Floating Glass Topbar */
 .shell{min-height:100vh;display:flex;flex-direction:column}

@@ -29,7 +29,6 @@ export async function api<T = any>(
     headers,
     body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
   })
-  if (res.status === 401 && location.pathname !== '/login') location.assign('/login')
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     throw new Error(data.error || `Request failed (${res.status})`)

@@ -70,12 +70,13 @@ export default function Home() {
         <h2>Four focused views. Zero clutter.</h2>
         <div className="cards">
           {[
-            ['Dashboard & Monitoring', 'Live KPIs, interactive stock charts, and instant low-stock visibility via Supabase Realtime.'],
-            ['Inventory Control', 'Add, edit, delete, search, and filter medicine batches with stock levels and expiry dates.'],
-            ['ML Forecasting', 'Colab-trained LightGBM model predicts future demand, stock trajectory, and upcoming shortages.'],
-            ['Automated Alerts', 'Instant toast notifications, alert history, and deduplicated Brevo email alerts.'],
-          ].map(([title, body]) => (
+            ['01', 'Dashboard & Monitoring', 'Live KPIs, interactive stock charts, and instant low-stock visibility via Supabase Realtime.'],
+            ['02', 'Inventory Control', 'Add, edit, delete, search, and filter medicine batches with stock levels and expiry dates.'],
+            ['03', 'ML Forecasting', 'Colab-trained LightGBM model predicts future demand, stock trajectory, and upcoming shortages.'],
+            ['04', 'Automated Alerts', 'Instant toast notifications, alert history, and deduplicated Brevo email alerts.'],
+          ].map(([step, title, body]) => (
             <article key={title}>
+              <span className="card-step">{step}</span>
               <h3>{title}</h3>
               <p>{body}</p>
             </article>
@@ -84,7 +85,6 @@ export default function Home() {
       </section>
       <footer className="site-footer">
         <span>MedGrid · Smart Medicine Inventory Management</span>
-        <span>Ivory · Navy · Gold</span>
       </footer>
     </main>
   )
