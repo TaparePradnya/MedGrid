@@ -17,6 +17,9 @@ export async function api<T = any>(
 ): Promise<T> {
   const method = options?.method || (options?.body !== undefined ? 'POST' : 'GET')
   const headers: Record<string, string> = {}
+  const persona = sessionStorage.getItem('medgrid-persona')
+  const token = auth ? (await auth.getSession()).data.session?.access_token : persona && 'demo-' + persona
+  if (token) headers.Authorization = 'Bearer ' + token
   if (options?.body !== undefined) {
     headers['Content-Type'] = 'application/json'
   }
@@ -26,6 +29,7 @@ export async function api<T = any>(
     headers,
     body: options?.body !== undefined ? JSON.stringify(options.body) : undefined,
   })
+  if (res.status === 401 && location.pathname !== '/login') location.assign('/login')
   const data = await res.json().catch(() => ({}))
   if (!res.ok) {
     throw new Error(data.error || `Request failed (${res.status})`)

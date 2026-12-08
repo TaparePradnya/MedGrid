@@ -1,6 +1,7 @@
 'use client'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
+import {Planning} from './planning'
 import { api, supabaseClient } from './client'
 
 type Row = Record<string, any>
@@ -204,6 +205,70 @@ function DemandLineChart({
   )
 }
 
+function ForecastDonutChart({ data }: { data: Row[] }) {
+  if (!data.length) return <p>No forecast points available.</p>
+  const totalDemand = data.reduce((sum, r) => sum + Number(r.predicted_demand || 0), 0)
+  const totalUnmet = data.reduce((sum, r) => sum + Number(r.projected_unmet_demand || 0), 0)
+  const coveredDemand = Math.max(0, totalDemand - totalUnmet)
+  const remainingStock = Math.max(0, Number(data[data.length - 1]?.projected_stock || 0))
+  const shortageDays = data.filter((r) => Boolean(r.stockout_predicted)).length
+  const coveragePct = totalDemand > 0 ? Math.round((coveredDemand / totalDemand) * 100) : 100
+
+  const segments = [
+    { label: 'Covered Demand', value: coveredDemand, color: '#3B82F6' },
+    ...(totalUnmet > 0 ? [{ label: 'Unmet Shortage', value: totalUnmet, color: '#E5484D' }] : []),
+    ...(remainingStock > 0 ? [{ label: 'Ending Stock', value: remainingStock, color: '#16A34A' }] : []),
+  ]
+  const total = Math.max(1, segments.reduce((s, seg) => s + seg.value, 0))
+  const r = 56
+  const circ = 2 * Math.PI * r
+  let offset = 0
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+      <svg viewBox="0 0 160 160" style={{ width: 168, height: 168 }} role="img" aria-label="Forecast demand coverage circular chart">
+        <circle cx="80" cy="80" r={r} fill="none" stroke="rgba(148,163,184,0.2)" strokeWidth="18" />
+        {segments.map((seg) => {
+          const len = (seg.value / total) * circ
+          const dashOffset = -offset
+          offset += len
+          return (
+            <circle
+              key={seg.label}
+              cx="80"
+              cy="80"
+              r={r}
+              fill="none"
+              stroke={seg.color}
+              strokeWidth="18"
+              strokeDasharray={`${len} ${circ}`}
+              strokeDashoffset={dashOffset}
+              transform="rotate(-90 80 80)"
+            />
+          )
+        })}
+        <text x="80" y="76" textAnchor="middle" fontSize="22" fontWeight="700" fill="#0F172A">
+          {coveragePct}%
+        </text>
+        <text x="80" y="95" textAnchor="middle" fontSize="11" fill="#64748B">
+          Demand Covered
+        </text>
+      </svg>
+      <div className="chart-legend" style={{ justifyContent: 'center', marginTop: 0 }}>
+        {segments.map((seg) => (
+          <span key={seg.label}>
+            <i className="dot" style={{ background: seg.color }} />
+            {seg.label}: {Math.round(seg.value).toLocaleString()}
+          </span>
+        ))}
+      </div>
+      <div className="kpi-meta" style={{ textAlign: 'center' }}>
+        Total Demand: {Math.round(totalDemand).toLocaleString()} units · {shortageDays} / {data.length} shortage days
+      </div>
+    </div>
+  )
+}
+
 export default function Workspace({ feature }: { feature: string }) {
   const [navOpen, setNavOpen] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -234,7 +299,7 @@ export default function Workspace({ feature }: { feature: string }) {
     expiry_date: new Date(Date.now() + 180 * 86400000).toISOString().slice(0, 10),
   })
 
-  const [forecastFacility, setForecastFacility] = useState('F001')
+  const [forecastFacility, setForecastFacility] = useState('')
   const [forecastMedicine, setForecastMedicine] = useState('M001')
   const [horizon, setHorizon] = useState(14)
   const [forecastData, setForecastData] = useState<Row | null>(null)
@@ -297,6 +362,7 @@ export default function Workspace({ feature }: { feature: string }) {
           horizon: String(horizon),
         })
         const res = await api(`forecasting?${q}`)
+        setForecastFacility(res.facility_id)
         setForecastData(res)
       } else if (feature === 'alerts') {
         const q = new URLSearchParams({
@@ -325,11 +391,16 @@ export default function Workspace({ feature }: { feature: string }) {
   // Continuous background refresh + Supabase Realtime
   useEffect(() => {
     if (supabaseClient) {
+      let refreshTimer: ReturnType<typeof setTimeout> | undefined
+      const refresh = () => {
+        if (refreshTimer) return
+        refreshTimer=setTimeout(()=>{refreshTimer=undefined;void loadPage()},500)
+      }
       const channel = supabaseClient
         .channel('medgrid-realtime')
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'inventory' }, () => void loadPage())
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'medicines' }, () => void loadPage())
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'forecasts' }, () => void loadPage())
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'inventory' }, refresh)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'medicines' }, refresh)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'forecasts' }, refresh)
         .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'notifications' }, (payload) => {
           if (payload.new) pushToasts([payload.new as Row])
           void loadPage()
@@ -341,6 +412,7 @@ export default function Workspace({ feature }: { feature: string }) {
         })
         .subscribe()
       return () => {
+        clearTimeout(refreshTimer)
         void supabaseClient?.removeChannel(channel)
       }
     }
@@ -365,7 +437,7 @@ export default function Workspace({ feature }: { feature: string }) {
   function openAddModal() {
     setEditingItem(null)
     setFormState({
-      facility_id: facility || 'F001',
+      facility_id: facility || invData?.facilities?.[0] || 'F001',
       medicine_code: '',
       medicine_name: '',
       category: 'General',
@@ -482,14 +554,15 @@ export default function Workspace({ feature }: { feature: string }) {
 
   function openEmailModal(alert?: Row) {
     setEmailTargetAlert(alert || null)
+    const severity = String(alert?.severity || 'info').toUpperCase()
     setEmailForm({
       recipient: emailForm.recipient || '',
       subject: alert
-        ? `[MedGrid · ${String(alert.severity || 'alert').toUpperCase()}] ${alert.title || alert.medicine_id}`
-        : 'MedGrid Inventory & Shortage Alert Summary',
+        ? `[MedGrid · ${severity}] ${alert.title || alert.medicine_id} (${alert.facility_id})`
+        : `[MedGrid · SUMMARY] Inventory & Shortage Alert Summary (${openAlertCount} Open)`,
       message: alert
-        ? `${alert.message}\nFacility: ${alert.facility_id} | Medicine: ${alert.medicine_id}`
-        : `Active open alerts: ${openAlertCount}. Please review inventory levels and ML shortage predictions in MedGrid.`,
+        ? `Hello Team,\n\nAn automated MedGrid inventory alert requires your attention:\n\n• Alert: ${alert.title || alert.alert_type}\n• Facility: ${alert.facility_id}\n• Medicine: ${alert.medicine_id}\n• Severity: ${severity}\n\nDetails:\n${alert.message}\n\nRecommended Action:\nPlease review this item in the MedGrid workspace and initiate replenishment, redistribution, or FEFO dispatch as needed.\n\nRegards,\nMedGrid Inventory Operations`
+        : `Hello Team,\n\nHere is the current MedGrid network inventory alert summary:\n\n• Active Open Alerts: ${openAlertCount}\n\nRecommended Action:\nPlease review open low-stock, expiry, and ML shortage predictions in the MedGrid workspace to coordinate replenishment or inter-facility transfers.\n\nRegards,\nMedGrid Inventory Operations`,
     })
     setEmailModalOpen(true)
   }
@@ -670,6 +743,14 @@ export default function Workspace({ feature }: { feature: string }) {
               </div>
             </div>
 
+            <section className="glass-card"><h3>Forecast freshness and accuracy</h3>
+              <p>Latest published record · {dashboardData.quality.published ? new Date(dashboardData.quality.published).toLocaleString() : 'Unavailable'}<br/>
+              Oldest series input date · {dashboardData.quality.oldestOrigin || 'Unavailable'}<br/>
+              Moving-average fallback · {dashboardData.quality.fallback ? 'In use' : 'No flagged series'}</p>
+              <p>Rolling backtest · {dashboardData.quality.backtest.model_version} · mean absolute error in units</p>
+              <table><thead><tr><th>Days</th><th>LightGBM</th><th>Seven-day average</th></tr></thead><tbody>{Object.entries(dashboardData.quality.backtest.horizons).map(([h,v])=><tr key={h}><td>{h}</td><td>{(v as Row).mae}</td><td>{(v as Row).baseline_mae}</td></tr>)}</tbody></table>
+            </section>
+            <Planning series={dashboardData.planning}/>
             <div className="bento-grid">
               <div className="glass-card bento-7">
                 <div className="chart-head">
@@ -909,14 +990,26 @@ export default function Workspace({ feature }: { feature: string }) {
               </div>
             </div>
 
-            <div className="glass-card" style={{ marginTop: 14 }}>
-              <div className="chart-head">
-                <div>
-                  <small>AS OF {forecastData.as_of_date}</small>
-                  <h3>Future Demand vs Predicted Stock Levels</h3>
+            <div className="bento-grid" style={{ marginTop: 14 }}>
+              <div className="glass-card bento-7">
+                <div className="chart-head">
+                  <div>
+                    <small>AS OF {forecastData.as_of_date}</small>
+                    <h3>Future Demand vs Predicted Stock Levels</h3>
+                  </div>
                 </div>
+                <DemandLineChart data={forecastData.predictions || []} />
               </div>
-              <DemandLineChart data={forecastData.predictions || []} />
+
+              <div className="glass-card bento-5">
+                <div className="chart-head">
+                  <div>
+                    <small>HORIZON SUMMARY ({horizon}D)</small>
+                    <h3>Demand &amp; Stock Coverage</h3>
+                  </div>
+                </div>
+                <ForecastDonutChart data={forecastData.predictions || []} />
+              </div>
             </div>
 
             <div className="table">
@@ -1010,7 +1103,7 @@ export default function Workspace({ feature }: { feature: string }) {
                       <td>{a.facility_id}</td>
                       <td>{a.medicine_id}</td>
                       <td className="cell-wrap">{a.message}</td>
-                      <td>{a.status}</td>
+                      <td>{a.status}<details><summary>History</summary><p>Detected · {new Date(a.created_at).toLocaleString()}</p>{a.acknowledged_at&&<p>Acknowledged · {new Date(a.acknowledged_at).toLocaleString()}</p>}{a.resolved_at&&<p>Recovered · {new Date(a.resolved_at).toLocaleString()}</p>}</details></td>
                       <td>
                         <span className={`pill ${a.email_status === 'sent' ? 'pill-ok' : 'pill-warn'}`}>
                           {a.email_status}
@@ -1250,7 +1343,6 @@ export default function Workspace({ feature }: { feature: string }) {
 
       <footer className="site-footer">
         <span>MedGrid · Smart Medicine Inventory Management</span>
-        <span>Ice Slate · Royal Blue · Glass</span>
       </footer>
     </div>
   )
