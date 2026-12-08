@@ -10,3 +10,4 @@
 !ml_service/demand_model.pkl
 !consumption.csv
 !predictions.csv
+!ml_service/backtest.json

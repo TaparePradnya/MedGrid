@@ -3,6 +3,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT_DIR"
+export MEDGRID_DEMO=1 NEXT_PUBLIC_MEDGRID_DEMO=1
 
 echo "Starting MedGrid Python ML Inference Service on :8001..."
 .venv/bin/uvicorn ml_service.app:app --host 127.0.0.1 --port 8001 &

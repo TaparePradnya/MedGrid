@@ -59,3 +59,9 @@ docker compose up -d --build --wait --wait-timeout 180
    ./scripts/demo.sh
    ```
    Open [http://localhost:3000/app](http://localhost:3000/app).
+
+### Facility access and forecast publication
+
+For existing Supabase databases apply [forecast_access.sql](supabase/forecast_access.sql) using a database administrator before starting the updated API. For a new installation, apply it immediately after schema.sql. Assign trusted Supabase Auth app_metadata using an administrator: facility users need a facility_id string and network administrators need network_admin set to the boolean true. Refresh sign-in after changing assignments. The API uses verified sessions and the browser's direct database reads follow the facility policies. The local Docker demo supports the login personas while no Supabase client is configured. Disable local personas with MEDGRID_DEMO=0.
+
+Forecast writes publish a complete replacement in one transaction. Local inventory treats expiry dates as inclusive. The dashboard displays recursive backtest errors, forecast freshness, and facility-specific reorder and delivery scenarios. To regenerate the evaluation after changing training data or model settings, run `python -m ml_service.backtest` with the ML dependencies installed, then rebuild the API.
