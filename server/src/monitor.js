@@ -105,9 +105,11 @@ export async function runStockMonitor() {
 
     // 3. Check ML-predicted shortages from forecasts table
     const shortageByPair = new Map();
+    const allForecastPairs = new Set();
     for (const f of forecasts) {
+      const key = `${f.facility_id}::${f.medicine_id}`;
+      allForecastPairs.add(key);
       if (f.stockout_predicted) {
-        const key = `${f.facility_id}::${f.medicine_id}`;
         const prev = shortageByPair.get(key);
         if (!prev || f.forecast_date < prev.forecast_date) {
           shortageByPair.set(key, f);
@@ -115,10 +117,19 @@ export async function runStockMonitor() {
       }
     }
 
+    const healthyForecastKeys = [];
+    for (const key of allForecastPairs) {
+      if (!shortageByPair.has(key)) {
+        const [facilityId, medicineId] = key.split('::');
+        healthyForecastKeys.push(`predicted_shortage:${facilityId}:${medicineId}`);
+      }
+    }
+    await db.resolveNotificationsByDedupeKeys(healthyForecastKeys);
+
     for (const [key, f] of shortageByPair.entries()) {
       const [facilityId, medicineId] = key.split('::');
       const med = medMap.get(medicineId);
-      const dedupeKey = `predicted_shortage:${facilityId}:${medicineId}:${f.as_of_date}`;
+      const dedupeKey = `predicted_shortage:${facilityId}:${medicineId}`;
       const alert = await triggerAlert({
         facility_id: facilityId,
         medicine_id: medicineId,

@@ -378,9 +378,18 @@ export const db = {
         .gte('transaction_date', cutoff)
         .order('transaction_date').order('id'));
     }
-    return loadLocalDb()
-      .transactions.filter((t) => t.transaction_date >= cutoff)
-      .sort((a, b) => a.transaction_date.localeCompare(b.transaction_date));
+    const byPair = new Map();
+    for (const t of loadLocalDb().transactions) {
+      const k = `${t.facility_id}::${t.medicine_id}`;
+      if (!byPair.has(k)) byPair.set(k, []);
+      byPair.get(k).push(t);
+    }
+    const recent = [];
+    for (const list of byPair.values()) {
+      list.sort((a, b) => a.transaction_date.localeCompare(b.transaction_date));
+      recent.push(...list.slice(-days));
+    }
+    return recent;
   },
 
   async getForecasts(facilityId, medicineId) {

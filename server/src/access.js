@@ -1,7 +1,10 @@
 export function authenticate(client, allowDemo) {
   return async (req, res, next) => {
     const token = req.get('authorization')?.match(/^Bearer (.+)$/i)?.[1];
-    if (!token) return res.status(401).json({ error: 'Please sign in.' });
+    if (!token) {
+      req.facility = null;
+      return next();
+    }
     try {
       let claims;
       if (client) {

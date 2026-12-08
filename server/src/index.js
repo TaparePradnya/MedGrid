@@ -264,6 +264,7 @@ app.post('/api/inventory', async (req, res) => {
       reason: 'Initial batch created',
     });
 
+    forecastsDirty = true;
     const monitorResult = await runStockMonitor();
     res.status(201).json({ item: created, newAlerts: visible(req, monitorResult.created) });
   } catch (err) {
@@ -311,6 +312,7 @@ app.put('/api/inventory/:id', async (req, res) => {
       });
     }
 
+    forecastsDirty = true;
     const monitorResult = await runStockMonitor();
     res.json({ item: updated, newAlerts: visible(req, monitorResult.created) });
   } catch (err) {
@@ -344,6 +346,7 @@ app.post('/api/inventory/:id/adjust', async (req, res) => {
       reason: reason || (type === 'receipt' ? 'Stock receipt' : 'Dispensed / issued'),
     });
 
+    forecastsDirty = true;
     const monitorResult = await runStockMonitor();
     res.json({ item: updated, newAlerts: visible(req, monitorResult.created) });
   } catch (err) {
@@ -356,6 +359,7 @@ app.delete('/api/inventory/:id', async (req, res) => {
     const item = await db.getInventoryById(req.params.id);
     if (!item || (req.facility && item.facility_id !== req.facility)) return res.sendStatus(404);
     await db.deleteInventory(req.params.id);
+    forecastsDirty = true;
     const monitorResult = await runStockMonitor();
     res.json({ deleted: true, newAlerts: visible(req, monitorResult.created) });
   } catch (err) {
@@ -580,8 +584,9 @@ app.post('/api/email/send', async (req, res) => {
 });
 
 let mlBgRunning = false;
+let forecastsDirty = true;
 async function runBackgroundForecastCycle() {
-  if (mlBgRunning) return;
+  if (mlBgRunning || !forecastsDirty) return;
   mlBgRunning = true;
   try {
     const [inventory, allTx] = await Promise.all([
@@ -649,6 +654,7 @@ async function runBackgroundForecastCycle() {
       }
       await db.replaceAllForecasts(allRows);
     }
+    forecastsDirty = false;
     await runStockMonitor();
   } catch (err) {
     console.error('Background forecast cycle failed:', err.message);
