@@ -64,6 +64,11 @@ services:
     envVars:
       - key: NEXT_PUBLIC_MEDGRID_DEMO
         value: "1"
+      - key: API_URL
+        fromService:
+          type: web
+          name: medgrid-api
+          property: host
       - key: NEXT_PUBLIC_API_URL
         sync: false
       - key: NEXT_PUBLIC_SUPABASE_URL
