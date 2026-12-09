@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+import hmac
 import math
+import os
 from pathlib import Path
 from typing import List, Optional
 
 import joblib
 import numpy as np
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parent
@@ -30,6 +32,12 @@ FEATURES = [
 
 app = FastAPI(title="MedGrid ML Forecasting Service", version="1.0.0")
 _artifact: Optional[dict] = None
+
+
+def verify_ml_secret(x_ml_secret: Optional[str] = Header(default=None)):
+    expected = os.environ.get("ML_SERVICE_SECRET", "")
+    if expected and (not x_ml_secret or not hmac.compare_digest(x_ml_secret, expected)):
+        raise HTTPException(status_code=401, detail="Invalid ML service secret.")
 
 
 class HistoryPoint(BaseModel):
@@ -185,12 +193,12 @@ def _run_single(req: PredictRequest, art: Optional[dict]) -> dict:
     }
 
 
-@app.post("/predict")
+@app.post("/predict", dependencies=[Depends(verify_ml_secret)])
 def predict(req: PredictRequest):
     return _run_single(req, get_artifact())
 
 
-@app.post("/predict-batch")
+@app.post("/predict-batch", dependencies=[Depends(verify_ml_secret)])
 def predict_batch(req: BatchPredictRequest):
     art = get_artifact()
     if not req.items:

@@ -489,9 +489,13 @@ app.post('/api/forecasting/run', async (req, res) => {
           }))
         : [{ date: new Date().toISOString().slice(0, 10), requested_qty: 5, closing_stock: currentStock }];
 
+    const mlHeaders = {
+      'Content-Type': 'application/json',
+      ...(config.mlServiceSecret ? { 'x-ml-secret': config.mlServiceSecret } : {}),
+    };
     const mlResponse = await fetch(`${config.mlServiceUrl}/predict`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: mlHeaders,
       body: JSON.stringify({
         facility_id,
         medicine_id,
@@ -752,7 +756,10 @@ async function runBackgroundForecastCycle() {
     if (batchItems.length > 0) {
       const mlRes = await fetch(`${config.mlServiceUrl}/predict-batch`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          ...(config.mlServiceSecret ? { 'x-ml-secret': config.mlServiceSecret } : {}),
+        },
         body: JSON.stringify({ items: batchItems }),
         signal: AbortSignal.timeout(15000),
       });

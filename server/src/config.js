@@ -6,10 +6,17 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.resolve(__dirname, '../.env') });
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
+function normalizeUrl(value, fallback) {
+  const raw = (value || fallback).trim();
+  if (raw === '*' || /^https?:\/\//i.test(raw)) return raw;
+  return `https://${raw}`;
+}
+
 export const config = {
   port: Number(process.env.PORT || 8000),
-  frontendOrigin: process.env.FRONTEND_ORIGIN || 'http://localhost:3000',
-  mlServiceUrl: process.env.ML_SERVICE_URL || 'http://127.0.0.1:8001',
+  frontendOrigin: normalizeUrl(process.env.FRONTEND_ORIGIN, 'http://localhost:3000'),
+  mlServiceUrl: normalizeUrl(process.env.ML_SERVICE_URL, 'http://127.0.0.1:8001'),
+  mlServiceSecret: process.env.ML_SERVICE_SECRET || '',
   supabaseUrl: process.env.SUPABASE_URL || '',
   supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
   brevoApiKey: process.env.BREVO_API_KEY || '',

@@ -76,6 +76,21 @@ class TestMlService(unittest.TestCase):
         )
         self.assertEqual(res.status_code, 400)
 
+    def test_optional_ml_secret(self):
+        import os
+        prev = os.environ.get("ML_SERVICE_SECRET")
+        os.environ["ML_SERVICE_SECRET"] = "test-secret"
+        try:
+            denied = self.client.post("/predict-batch", json={"items": []})
+            self.assertEqual(denied.status_code, 401)
+            allowed = self.client.post("/predict-batch", headers={"x-ml-secret": "test-secret"}, json={"items": []})
+            self.assertEqual(allowed.status_code, 200)
+        finally:
+            if prev is None:
+                os.environ.pop("ML_SERVICE_SECRET", None)
+            else:
+                os.environ["ML_SERVICE_SECRET"] = prev
+
 
 if __name__ == "__main__":
     unittest.main()

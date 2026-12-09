@@ -1,0 +1,72 @@
+services:
+  - type: web
+    name: medgrid-ml
+    runtime: docker
+    plan: free
+    dockerfilePath: ./ml_service/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: ML_SERVICE_SECRET
+        generateValue: true
+
+  - type: web
+    name: medgrid-api
+    runtime: docker
+    plan: free
+    dockerfilePath: ./server/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: MEDGRID_DEMO
+        value: "1"
+      - key: EXPIRY_WARNING_DAYS
+        value: "30"
+      - key: GEMINI_MODEL
+        value: gemini-3.5-flash-lite
+      - key: ML_SERVICE_URL
+        fromService:
+          type: web
+          name: medgrid-ml
+          property: host
+      - key: ML_SERVICE_SECRET
+        fromService:
+          type: web
+          name: medgrid-ml
+          envVarKey: ML_SERVICE_SECRET
+      - key: FRONTEND_ORIGIN
+        fromService:
+          type: web
+          name: medgrid-frontend
+          property: host
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: BREVO_API_KEY
+        sync: false
+      - key: BREVO_SMTP_USER
+        sync: false
+      - key: BREVO_SENDER_EMAIL
+        sync: false
+      - key: BREVO_ALERT_RECIPIENT
+        sync: false
+
+  - type: web
+    name: medgrid-frontend
+    runtime: docker
+    plan: free
+    dockerfilePath: ./frontend/Dockerfile
+    dockerContext: ./frontend
+    healthCheckPath: /app
+    envVars:
+      - key: NEXT_PUBLIC_MEDGRID_DEMO
+        value: "1"
+      - key: NEXT_PUBLIC_API_URL
+        sync: false
+      - key: NEXT_PUBLIC_SUPABASE_URL
+        sync: false
+      - key: NEXT_PUBLIC_SUPABASE_ANON_KEY
+        sync: false

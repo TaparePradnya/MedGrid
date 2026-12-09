@@ -14,4 +14,4 @@ RUN if [ ! -f /app/ml_service/demand_model.pkl ]; then python /app/ml_service/tr
 
 EXPOSE 8001
 
-CMD ["uvicorn", "ml_service.app:app", "--host", "0.0.0.0", "--port", "8001"]
+CMD ["sh", "-c", "uvicorn ml_service.app:app --host 0.0.0.0 --port ${PORT:-8001}"]
