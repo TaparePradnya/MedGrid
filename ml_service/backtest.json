@@ -7,53 +7,53 @@
   ],
   "facility_mae": {
     "F001": {
-      "7": 3.785,
-      "14": 3.761,
-      "30": 3.808
+      "7": 3.778,
+      "14": 3.763,
+      "30": 3.83
     },
     "F002": {
-      "7": 2.968,
-      "14": 2.938,
-      "30": 2.927
+      "7": 2.975,
+      "14": 2.944,
+      "30": 2.945
     },
     "F003": {
-      "7": 3.183,
-      "14": 3.179,
-      "30": 3.208
+      "7": 3.166,
+      "14": 3.173,
+      "30": 3.214
     },
     "F004": {
-      "7": 2.653,
-      "14": 2.655,
-      "30": 2.697
+      "7": 2.648,
+      "14": 2.662,
+      "30": 2.71
     },
     "F005": {
-      "7": 3.032,
-      "14": 3.094,
-      "30": 3.199
+      "7": 3.039,
+      "14": 3.104,
+      "30": 3.208
     }
   },
   "horizons": {
     "7": {
-      "mae": 3.124,
+      "mae": 3.121,
       "baseline_mae": 3.288,
       "observations": 2800,
       "missed_shortages": 0,
       "actual_shortages_no_receipts": 320
     },
     "14": {
-      "mae": 3.125,
+      "mae": 3.129,
       "baseline_mae": 3.283,
       "observations": 5600,
       "missed_shortages": 0,
       "actual_shortages_no_receipts": 320
     },
     "30": {
-      "mae": 3.168,
+      "mae": 3.181,
       "baseline_mae": 3.288,
       "observations": 12000,
       "missed_shortages": 0,
       "actual_shortages_no_receipts": 320
     }
   },
-  "model_version": "lightgbm-colab-v1"
+  "model_version": "lightgbm-colab-v2"
 }

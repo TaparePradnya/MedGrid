@@ -3,8 +3,8 @@ import assert from 'node:assert/strict';
 import {authenticate,visible} from './access.js';
 import {stockTotals} from './stock.js';
 
-async function request(token, facility, client=null, demo=true){
-  const req={get:()=>token && 'Bearer '+token,query:{facility_id:facility}};
+async function request(token, facility, client=null, demo=true, body=undefined){
+  const req={get:()=>token && `Bearer ${token}`,query:{facility_id:facility},body};
   let status=200;
   await authenticate(client,demo)(req,{status(code){status=code;return this},json(){}},()=>{});
   return {req,status};
@@ -13,8 +13,12 @@ test('anonymous, disabled demo and foreign facilities are denied',async()=>{
   assert.equal((await request()).status,401);
   assert.equal((await request('demo-network','',null,false)).status,403);
   assert.equal((await request('demo-F001','F002')).status,403);
-  const {req}=await request('demo-F001');
+  const {req,status}=await request('demo-F001','',null,true,{facility_id:'F001'});
+  assert.equal(status,200);
+  assert.equal(req.body.facility_id,'F001');
   assert.deepEqual(visible(req,[{facility_id:'F001'},{facility_id:'F002'}]),[{facility_id:'F001'}]);
+  const broken={auth:{getUser:async()=>{throw new Error('down');}}};
+  assert.equal((await request('tok','',broken,false)).status,503);
 });
 test('hosted verification uses protected claims',async()=>{
   const client={auth:{getUser:async()=>({data:{user:{app_metadata:{facility_id:'F002'},user_metadata:{network_admin:true}}}})}};

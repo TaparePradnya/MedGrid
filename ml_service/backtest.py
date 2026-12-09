@@ -21,10 +21,22 @@ def evaluate():
         past = history[history.date <= origin]
         categories = {k: sorted(past[k].unique()) for k in IDS}
         train = build_features(past)
-        model = LGBMRegressor(n_estimators=120, learning_rate=.05, num_leaves=31,
-                              random_state=42, n_jobs=2, verbosity=-1)
+        model = LGBMRegressor(
+            n_estimators=150,
+            learning_rate=0.04,
+            num_leaves=23,
+            min_child_samples=25,
+            reg_alpha=0.1,
+            reg_lambda=1.0,
+            subsample=0.85,
+            subsample_freq=1,
+            colsample_bytree=0.85,
+            random_state=42,
+            n_jobs=2,
+            verbosity=-1,
+        )
         model.fit(encode_features(train, categories), train.requested_qty, categorical_feature=IDS)
-        inference._artifact = dict(model=model, categories=categories, model_version="backtest")
+        inference._artifact = dict(model=model, categories=categories, model_version="lightgbm-colab-v2")
         openings = past.groupby(IDS).closing_stock.last()
         requests = []
         baselines = {}
@@ -52,7 +64,7 @@ def evaluate():
               for h,v in errors.items()}
     (ROOT/"backtest.json").write_text(json.dumps(dict(origins=[str(d.date()) for d in origins],
         facility_mae={f:{h:round(float(np.mean(v)),3) for h,v in groups.items()} for f,groups in facilities.items()},
-        horizons=result, model_version="lightgbm-colab-v1"),indent=2)+"\n")
+        horizons=result, model_version="lightgbm-colab-v2"),indent=2)+"\n")
     print(result)
 
 

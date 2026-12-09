@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const dir = mkdtempSync(join(tmpdir(), 'medgrid-test-'));
-Object.assign(process.env, { MEDGRID_DATA_DIR: dir, SUPABASE_URL: '', GEMINI_API_KEY: '', MEDGRID_DEMO: '1' });
+Object.assign(process.env, { MEDGRID_DATA_DIR: dir, SUPABASE_URL: '', GEMINI_API_KEY: '', BREVO_API_KEY: '', MEDGRID_DEMO: '1' });
 const { app } = await import('./index.js');
 
 let server;
@@ -31,6 +31,9 @@ describe('Express API endpoints', () => {
   it('returns health status', async () => {
     const res = await fetch(`${baseUrl}/health`);
     assert.equal(res.status, 200);
+    assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(res.headers.get('x-frame-options'), 'DENY');
+    assert.equal(res.headers.get('referrer-policy'), 'no-referrer');
     const body = await res.json();
     assert.equal(body.status, 'ok');
   });
@@ -95,8 +98,8 @@ describe('Express API endpoints', () => {
   });
 
   const headers = { Authorization: 'Bearer demo-F001', 'Content-Type': 'application/json' };
-  const getPlan = days => fetch(baseUrl + '/api/redistribution?transit_days=' + days, { headers });
-  const post = (path, body) => fetch(baseUrl + '/api/redistribution/' + path, { method: 'POST', headers, body: JSON.stringify(body) });
+  const getPlan = days => fetch(`${baseUrl}/api/redistribution?transit_days=${days}`, { headers });
+  const post = (path, body) => fetch(`${baseUrl}/api/redistribution/${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
   it('rejects fractional transit days', async () => assert.equal((await getPlan(1.5)).status, 400));
   it('serves repeated cached redistribution plans', async t => {
     await (await getPlan(1)).json();
@@ -109,7 +112,7 @@ describe('Express API endpoints', () => {
       timings.push(performance.now() - start);
     }
     timings.sort((a, b) => a - b);
-    t.diagnostic('Warm facility plan p95 (40 local HTTP requests): ' + timings[37].toFixed(2) + ' ms');
+    t.diagnostic(`Warm facility plan p95 (40 local HTTP requests): ${timings[37].toFixed(2)} ms`);
   });
   it('competing dispatches conserve units and record one issue and receipt', async () => {
     const { db } = await import('./db.js');
@@ -121,7 +124,7 @@ describe('Express API endpoints', () => {
     const rows = await db.getInventory();
     assert.equal(rows.find(row => row.id === donor.id).quantity, 0);
     assert.equal(rows.find(row => row.facility_id === 'TEST').quantity, units);
-    const ledger = (await db.getAllRecentTransactions(1)).filter(row => row.reason === 'Transfer ' + args.source + ' to TEST');
+    const ledger = (await db.getAllRecentTransactions(1)).filter(row => row.reason === `Transfer ${args.source} to TEST`);
     assert.deepEqual(ledger.map(row => row.type).sort(), ['issue', 'receipt']);
   });
   it('scopes warmed plan summaries to the requester', async () => {
@@ -141,5 +144,33 @@ describe('Express API endpoints', () => {
   });
   it('rejects transfers back to the same facility', async () => {
     assert.equal((await post('execute', { from_facility:'F001', to_facility:'F001', medicine_id:'M001', lot_number:'A', quantity:1 })).status, 400);
+  });
+  it('caches dashboard responses and invalidates on alert check', async () => {
+    const first = await fetch(`${baseUrl}/api/dashboard`, { headers: { Authorization: 'Bearer demo-network' } });
+    assert.equal(first.status, 200);
+    const second = await fetch(`${baseUrl}/api/dashboard`, { headers: { Authorization: 'Bearer demo-network' } });
+    assert.equal(second.status, 200);
+    assert.deepEqual(await first.json(), await second.json());
+    const check = await fetch(`${baseUrl}/api/alerts/check`, { method: 'POST', headers: { Authorization: 'Bearer demo-network' } });
+    assert.equal(check.status, 200);
+  });
+  it('triggers live alert delivery endpoint cleanly when unconfigured', async () => {
+    const res = await fetch(`${baseUrl}/api/alerts/deliver`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer demo-network', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ recipient: 'ops@medgrid.test' }),
+    });
+    assert.equal(res.status, 200);
+    const body = await res.json();
+    assert.equal(body.mailResult?.status, 'skipped');
+    assert.equal(body.deliveredCount, 0);
+  });
+  it('rate-limits excessive explanation requests', async () => {
+    let lastStatus = 200;
+    for (let i = 0; i < 32; i++) {
+      lastStatus = (await post('explain', { id: 'insight:F002:M001' })).status;
+      if (lastStatus === 429) break;
+    }
+    assert.equal(lastStatus, 429);
   });
 });

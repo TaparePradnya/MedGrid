@@ -5,12 +5,12 @@ const cache = new Map();
 export async function explainInsight(insight) {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return { provider: 'planner', explanation: insight.recommended_action };
-  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
   const evidence = JSON.stringify(insight);
   const digest = createHash('sha256').update(model + evidence).digest('hex');
   if (cache.has(digest)) return cache.get(digest);
   const response = await fetch(
-    'https://generativelanguage.googleapis.com/v1beta/models/' + encodeURIComponent(model) + ':generateContent',
+    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },

@@ -2,12 +2,12 @@
 from __future__ import annotations
 
 from datetime import date, timedelta
+import math
 from pathlib import Path
 from typing import List, Optional
 
 import joblib
 import numpy as np
-import pandas as pd
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
@@ -50,16 +50,22 @@ class BatchPredictRequest(BaseModel):
     items: List[PredictRequest] = Field(default_factory=list)
 
 
-def get_artifact() -> Optional[dict]:
-    global _artifact
-    if _artifact is None and MODEL_PATH.exists():
-        art = joblib.load(MODEL_PATH)
+def _ensure_cat_index(art: dict) -> dict:
+    if "_cat_index" not in art:
         cats = art.get("categories", {})
         art["_cat_index"] = {
             col: {val: idx for idx, val in enumerate(vals)}
             for col, vals in cats.items()
         }
-        _artifact = art
+    return art
+
+
+def get_artifact() -> Optional[dict]:
+    global _artifact
+    if _artifact is None and MODEL_PATH.exists():
+        _artifact = _ensure_cat_index(joblib.load(MODEL_PATH))
+    elif _artifact is not None:
+        _ensure_cat_index(_artifact)
     return _artifact
 
 
@@ -67,9 +73,10 @@ def _build_feature_row(fac_idx: int, med_idx: int, forecast_dt: date, series: li
     weekday = forecast_dt.weekday()
     w7 = series[-7:]
     w28 = series[-28:]
-    mean_7 = float(np.mean(w7))
-    mean_28 = float(np.mean(w28))
-    std_7 = float(np.std(w7, ddof=1)) if len(w7) > 1 else 0.0
+    n7 = len(w7)
+    mean_7 = sum(w7) / n7
+    mean_28 = sum(w28) / len(w28)
+    std_7 = math.sqrt(sum((x - mean_7) ** 2 for x in w7) / (n7 - 1)) if n7 > 1 else 0.0
     return [
         float(fac_idx),
         float(med_idx),
@@ -100,16 +107,28 @@ def health():
 def _prepare_series(req: PredictRequest):
     if not req.history:
         raise HTTPException(status_code=400, detail="Historical consumption data is required for ML forecasting.")
-    hist_df = pd.DataFrame([h.model_dump() for h in req.history])
-    hist_df["date"] = pd.to_datetime(hist_df["date"])
-    # Aggregate same-day transactions and zero-fill missing calendar days
-    daily = hist_df.groupby("date", as_index=True)["requested_qty"].sum().sort_index()
-    full_idx = pd.date_range(daily.index.min(), daily.index.max(), freq="D")
-    daily = daily.reindex(full_idx, fill_value=0.0)
-    series = daily.astype(float).tolist()
-    while len(series) < 28:
-        series.insert(0, float(np.mean(series)))
-    return series, daily.index.max().date()
+    daily: dict[date, float] = {}
+    for h in req.history:
+        try:
+            dt = date.fromisoformat(h.date[:10])
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=f"Invalid history date: {h.date}") from exc
+        daily[dt] = daily.get(dt, 0.0) + float(h.requested_qty)
+    min_dt = min(daily)
+    max_dt = max(daily)
+    span = (max_dt - min_dt).days + 1
+    series = [daily.get(min_dt + timedelta(days=offset), 0.0) for offset in range(span)]
+    if len(series) < 28:
+        pad = sum(series) / len(series)
+        series = [pad] * (28 - len(series)) + series
+    return series, max_dt
+
+
+def _can_use_lgbm(art: Optional[dict], facility_id: str, medicine_id: str) -> bool:
+    if art is None:
+        return False
+    cat_index = _ensure_cat_index(art)["_cat_index"]
+    return facility_id in cat_index.get("facility_id", {}) and medicine_id in cat_index.get("medicine_id", {})
 
 
 def _run_single(req: PredictRequest, art: Optional[dict]) -> dict:
@@ -119,12 +138,8 @@ def _run_single(req: PredictRequest, art: Optional[dict]) -> dict:
     first_shortage_on: Optional[str] = None
     total_predicted_demand = 0.0
 
-    use_lgbm = (
-        art is not None
-        and req.facility_id in art["categories"].get("facility_id", [])
-        and req.medicine_id in art["categories"].get("medicine_id", [])
-    )
-    model_version = art["model_version"] if use_lgbm else "moving-avg-fallback"
+    use_lgbm = _can_use_lgbm(art, req.facility_id, req.medicine_id)
+    model_version = art["model_version"] if (use_lgbm and art is not None) else "moving-avg-fallback"
 
     if use_lgbm and art is not None:
         fac_idx = art["_cat_index"]["facility_id"][req.facility_id]
@@ -137,7 +152,9 @@ def _run_single(req: PredictRequest, art: Optional[dict]) -> dict:
             row = np.array([_build_feature_row(fac_idx, med_idx, forecast_dt, series)], dtype=np.float64)
             demand = float(max(0.0, booster.predict(row)[0]))
         else:
-            demand = float(max(0.0, 0.6 * np.mean(series[-7:]) + 0.4 * np.mean(series[-28:])))
+            w7 = series[-7:]
+            w28 = series[-28:]
+            demand = float(max(0.0, 0.6 * (sum(w7) / len(w7)) + 0.4 * (sum(w28) / len(w28))))
 
         unmet = float(max(0.0, demand - stock))
         stock = float(max(0.0, stock - demand))
@@ -182,12 +199,7 @@ def predict_batch(req: BatchPredictRequest):
     lgbm_items = []
     fallback_items = []
     for item in req.items:
-        can_use_lgbm = (
-            art is not None
-            and item.facility_id in art["categories"].get("facility_id", [])
-            and item.medicine_id in art["categories"].get("medicine_id", [])
-        )
-        if can_use_lgbm:
+        if _can_use_lgbm(art, item.facility_id, item.medicine_id):
             lgbm_items.append(item)
         else:
             fallback_items.append(item)

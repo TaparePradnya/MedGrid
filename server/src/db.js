@@ -182,14 +182,19 @@ function loadLocalDb() {
 
 function saveLocalDb() {
   if (!localCache) return;
+  if (localCache.transactions.length > 10000) {
+    localCache.transactions = localCache.transactions
+      .sort((a, b) => (a.transaction_date || '').localeCompare(b.transaction_date || ''))
+      .slice(-8000);
+  }
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveTimer = null;
     const snapshot = JSON.stringify(localCache);
     writeInFlight = writeInFlight
       .then(() => fs.promises.mkdir(DATA_DIR, { recursive: true }))
-      .then(() => fs.promises.writeFile(LOCAL_DB_PATH + '.tmp', snapshot))
-      .then(() => fs.promises.rename(LOCAL_DB_PATH + '.tmp', LOCAL_DB_PATH))
+      .then(() => fs.promises.writeFile(`${LOCAL_DB_PATH}.tmp`, snapshot))
+      .then(() => fs.promises.rename(`${LOCAL_DB_PATH}.tmp`, LOCAL_DB_PATH))
       .catch((err) => console.error('Failed to persist local_db.json:', err.message));
   }, 100);
 }
@@ -234,7 +239,7 @@ export const db = {
       store.transactions.unshift({
         id: crypto.randomUUID(), facility_id: row.facility_id, medicine_id: medicine, inventory_id: row.id,
         type: row === donor ? 'issue' : 'receipt', quantity: units, requested_qty: 0, dispensed_qty: 0,
-        closing_stock: row.quantity, reason: 'Transfer ' + source + ' to ' + destination,
+        closing_stock: row.quantity, reason: `Transfer ${source} to ${destination}`,
         transaction_date: now.slice(0, 10), created_at: now
       });
     }

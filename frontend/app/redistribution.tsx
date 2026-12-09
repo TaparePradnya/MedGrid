@@ -10,7 +10,7 @@ function PlanExplanation({ id, days }: { id: string; days: number }) {
     setLoading(true)
     try {
       const result = await api('redistribution/explain', { body: { id, transit_days: days } })
-      setMessage(result.provider + ' · ' + result.explanation)
+      setMessage(result.explanation)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Explanation unavailable.')
     } finally {

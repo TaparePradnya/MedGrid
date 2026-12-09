@@ -91,8 +91,8 @@ export async function api<T = any>(
   const headers: Record<string, string> = {}
   const supaToken = auth ? (await auth.getSession()).data.session?.access_token : undefined
   const persona = isDemoModeEnabled() ? getDemoPersona() : null
-  const token = supaToken || (persona ? 'demo-' + persona : undefined)
-  if (token) headers.Authorization = 'Bearer ' + token
+  const token = supaToken || (persona ? `demo-${persona}` : undefined)
+  if (token) headers.Authorization = `Bearer ${token}`
   if (options?.body !== undefined) {
     headers['Content-Type'] = 'application/json'
   }

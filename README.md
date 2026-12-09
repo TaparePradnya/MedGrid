@@ -24,7 +24,7 @@
 | **Inventory Control** | [http://localhost:3000/app/inventory](http://localhost:3000/app/inventory) | [http://localhost:3100/app/inventory](http://localhost:3100/app/inventory) | Batch/lot CRUD, `+ Stock` / `- Issue` adjustments, search & filters |
 | **ML Forecasting & Planning** | [http://localhost:3000/app/forecasting](http://localhost:3000/app/forecasting) | [http://localhost:3100/app/forecasting](http://localhost:3100/app/forecasting) | 7/14/30-day LightGBM forecasts, backtest MAE & lead-time reorder simulator |
 | **Smart Redistribution** | [http://localhost:3000/app/redistribution](http://localhost:3000/app/redistribution) | [http://localhost:3100/app/redistribution](http://localhost:3100/app/redistribution) | Inter-facility surplus/expiry transfer proposals & AI decision insights |
-| **Alerts & Email Console** | [http://localhost:3000/app/alerts](http://localhost:3000/app/alerts) | [http://localhost:3100/app/alerts](http://localhost:3100/app/alerts) | Low-stock, expiry, and ML shortage alerts with Brevo email modal |
+| **Alerts & Email Console** | [http://localhost:3000/app/alerts](http://localhost:3000/app/alerts) | [http://localhost:3100/app/alerts](http://localhost:3100/app/alerts) | Low-stock, expiry, and ML shortage alerts with one-click **Trigger Live Delivery** & Brevo email modal |
 | **Express API Health** | [http://localhost:8000/health](http://localhost:8000/health) | [http://localhost:8100/health](http://localhost:8100/health) | Reports API, database mode, ML service, and Brevo status |
 | **Python ML Service** | [http://localhost:8001/health](http://localhost:8001/health) | [http://localhost:8001/health](http://localhost:8001/health) | FastAPI health check (`model_loaded`, `model_version`, `trained_through`) |
 
@@ -117,7 +117,7 @@ Demand forecasting is isolated exclusively in `ml_service/` (`lightgbm==4.6.0`),
 
 | Stage | Component | Technical Implementation | Purpose & Output |
 | :--- | :--- | :--- | :--- |
-| **1** | **Series Preparation** | `_prepare_series()` in `ml_service/app.py` | Aggregates same-day `requested_qty`, zero-fills missing calendar days, and left-pads series shorter than 28 days with their mean. |
+| **1** | **Series Preparation** | Pure-Python `_prepare_series()` in `ml_service/app.py` | Aggregates same-day `requested_qty`, zero-fills missing calendar days, and left-pads series shorter than 28 days with their mean (no runtime `pandas` DataFrame overhead). |
 | **2** | **Feature Engineering** | 12-feature vector (`FEATURES`) | Extracts `facility_id`, `medicine_id` (categorical), `weekday`, `is_weekend`, `month`, `lag_1`, `lag_7`, `lag_14`, `mean_7`, `mean_28`, `std_7`, and `trend_ratio` (`mean_7 / (mean_28 + 1.0)`). |
 | **3** | **Model Training** | `LGBMRegressor` in `ml_service/train_model.py` | `n_estimators=150`, `learning_rate=0.04`, `num_leaves=23`, `min_child_samples=25`, `subsample=0.85`, `colsample_bytree=0.85`. Validated on final 28 days, then refit on full history (`demand_model.pkl`). |
 | **4** | **Recursive Inference** | `/predict` & vectorized `/predict-batch` | Predicts `demand = max(0, booster.predict(...))` step-by-step up to `horizon` days, appending each prediction to update rolling lags/means and computing `projected_stock`, `projected_unmet_demand`, and `stockout_predicted`. |
@@ -125,13 +125,13 @@ Demand forecasting is isolated exclusively in `ml_service/` (`lightgbm==4.6.0`),
 
 ### Evaluation & Backtest Metrics
 - **Holdout Validation (`ml_service/metrics.json`):** `MAE = 3.1513` (`model_version: "lightgbm-colab-v2"`, `36,500` rows, trained through `2026-12-06`).
-- **4-Origin Recursive Backtest (`ml_service/backtest.py` & `ml_service/backtest.json`):** Evaluated across 4 weekly origins (`2026-10-16` to `2026-11-06`) against a 7-day moving-average baseline:
+- **4-Origin Recursive Backtest (`ml_service/backtest.py` & `ml_service/backtest.json`):** Evaluated across 4 weekly origins (`2026-10-16` to `2026-11-06`) against a 7-day moving-average baseline (`model_version: "lightgbm-colab-v2"`):
 
 | Horizon | LightGBM MAE | 7-Day Baseline MAE | Observations | Missed Shortages (Actual, No Receipts) |
 | :--- | :---: | :---: | :---: | :---: |
-| **7 Days** | `3.124` | `3.288` | 2,800 | `0 / 320` |
-| **14 Days** | `3.125` | `3.283` | 5,600 | `0 / 320` |
-| **30 Days** | `3.168` | `3.288` | 12,000 | `0 / 320` |
+| **7 Days** | `3.121` | `3.288` | 2,800 | `0 / 320` |
+| **14 Days** | `3.129` | `3.283` | 5,600 | `0 / 320` |
+| **30 Days** | `3.181` | `3.288` | 12,000 | `0 / 320` |
 
 ---
 
@@ -167,7 +167,7 @@ Authorization: Bearer <token>
 
 ### 1. Brevo Email Gateway (`server/src/brevo.js`)
 - **Dual Transport Support**: Automatically uses **Nodemailer SMTP** (`smtp-relay.brevo.com:587`) when `BREVO_API_KEY` starts with `xsmtpsib-`, or **Brevo v3 REST API** (`https://api.brevo.com/v3/smtp/email`) for `xkeysib-` keys.
-- **Rate-Limited Endpoints**: Manual email triggers (`/api/alerts/:id/send-email` and `/api/email/send`) are rate-limited to `15` requests per minute per IP.
+- **Rate-Limited & Hardened Endpoints**: Email triggers (`/api/alerts/deliver`, `/api/alerts/:id/send-email`, and `/api/email/send`) are rate-limited to `15` requests/min per IP, and Gemini explanation requests (`/api/redistribution/explain`) are rate-limited to `30` requests/min per IP. Express enforces a `256kb` JSON payload limit and security response headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`).
 - **HTML & Plain-Text Templates**: Dispatches color-coded severity badges (`CRITICAL`, `WARNING`, `INFO`) with HTML-escaped payload fields.
 
 ### 2. Dual Storage & Realtime Modes (`server/src/db.js`)
@@ -297,9 +297,11 @@ BREVO_SENDER_EMAIL=verified-sender@yourdomain.com
 BREVO_SENDER_NAME=MedGrid Smart Inventory
 BREVO_ALERT_RECIPIENT=ops-team@yourdomain.com
 
-# Monitoring
+# Monitoring & AI Briefing
 EXPIRY_WARNING_DAYS=30
 MONITOR_INTERVAL_MS=60000
+GEMINI_API_KEY=
+GEMINI_MODEL=gemini-3.5-flash-lite
 ```
 
 Create `frontend/.env.local`:
@@ -368,13 +370,14 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=
 | `GET` | `/api/forecasting` | Returns stored forecasts (`?facility_id=F001&medicine_id=M001&horizon=14`), `planning` series, `quality` backtest metrics, and recent transactions. |
 | `POST` | `/api/forecasting/run` | Runs live ML inference via `ml_service/predict`, replaces stored forecasts for the pair, and runs monitor. |
 | `GET` | `/api/redistribution` | Computes surplus-to-shortage inter-facility transfer proposals (`?transit_days=1`) and AI decision insights. |
-| `POST` | `/api/redistribution/explain` | Accepts an insight ID and transit time. Returns a Gemini explanation of the authorized recommendation, or the planner text when no key is configured. |
+| `POST` | `/api/redistribution/explain` | Accepts an insight ID and transit time (`30` req/min per IP). Returns a Gemini explanation of the authorized recommendation, or the planner text when no key is configured. |
 | `POST` | `/api/redistribution/execute` | Executes an authorized inter-facility transfer, updating donor/recipient lots and logging `issue`/`receipt` transactions. |
 | `GET` | `/api/alerts` | Paginated alerts (`?status=all\|open\|acknowledged\|resolved&alert_type=all\|low_stock\|predicted_shortage\|expiring_soon`). |
 | `POST` | `/api/alerts/:id/acknowledge` | Marks an alert as `acknowledged`. |
 | `POST` | `/api/alerts/check` | Manually triggers `runStockMonitor()`. |
-| `POST` | `/api/alerts/:id/send-email` | Sends a Brevo email for a specific alert (rate-limited to 15 req/min per IP). |
-| `POST` | `/api/email/send` | Sends a custom network summary email via Brevo (network admin only, rate-limited to 15 req/min per IP). |
+| `POST` | `/api/alerts/deliver` | Triggers live Brevo email digest delivery for open/pending alerts (`15` req/min per IP) and marks pending open alerts as `sent`. |
+| `POST` | `/api/alerts/:id/send-email` | Sends a Brevo email for a specific alert (`15` req/min per IP). |
+| `POST` | `/api/email/send` | Sends a custom network summary email via Brevo (network admin only, `15` req/min per IP). |
 
 ### Python ML Inference Service (`:8001`)
 
@@ -394,7 +397,7 @@ npm test --prefix server
 npm run lint --prefix frontend
 ```
 
-The 23 Node tests cover access control, inventory arithmetic, redistribution, cached reads, concurrent dispatch and Gemini success and failure handling. The suite enforces 100% line coverage for `stock.js` and `redistribution.js`. The latency diagnostic reports p95 over 40 warm local HTTP requests with a facility demo identity.
+The **26 Node tests** cover access control, inventory arithmetic, redistribution, dashboard/plan caching, live delivery, rate limiting, concurrent dispatch, and Gemini success/failure handling. The suite enforces 100% line coverage across `stock.js`, `redistribution.js`, `access.js`, and `briefing.js`. The latency diagnostic reports p95 over 40 warm local HTTP requests with a facility demo identity.
 
 ### Python ML Service Tests (`unittest`)
 ```bash
@@ -425,7 +428,7 @@ No `LICENSE` file is currently present in this repository (license terms are uns
 
 ### Gemini and deployment
 
-Set `GEMINI_API_KEY` in `server/.env` and optionally override `GEMINI_MODEL`. In Redistribution, select **Explain recommendation** to send that facility’s planning insight to Gemini. Quantities and transfer decisions come from the deterministic planner. Warm plans are cached for three seconds and API inventory and forecast updates invalidate the cache.
+Set `GEMINI_API_KEY` in `server/.env` and optionally override `GEMINI_MODEL` (defaults to `gemini-3.5-flash-lite`). In Redistribution, select **Explain recommendation** to send that facility’s planning insight to Gemini. Quantities and transfer decisions come from the deterministic planner. Warm dashboard and redistribution responses are cached for three seconds and API inventory, alert, and forecast updates invalidate the cache.
 
 Apply `supabase/schema.sql` followed by `supabase/forecast_access.sql` when setting up Supabase. Existing installations need the new `transfer_lot` function and its service-role grant. PostgreSQL commits the donor debit, recipient credit and both ledger entries together. Local demo mode uses single-process in-memory updates with deferred JSON persistence.
 

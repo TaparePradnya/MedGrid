@@ -519,6 +519,29 @@ export default function Workspace({ feature }: { feature: string }) {
     }
   }
 
+  async function handleTriggerLiveDelivery() {
+    setBusy(true)
+    setStatusNotice('')
+    setError('')
+    try {
+      const res = await api('alerts/deliver', { method: 'POST', body: {} })
+      if (res.mailResult?.sent) {
+        setStatusNotice(
+          `Live email delivered (${res.openCount ?? 0} open alerts; marked ${res.deliveredCount ?? 0} pending alerts as sent).`
+        )
+      } else {
+        setStatusNotice(
+          `Live delivery ${res.mailResult?.status || 'skipped'}: ${res.mailResult?.reason || 'Configure BREVO_API_KEY on server to deliver live emails.'}`
+        )
+      }
+      await Promise.all([loadPage(), loadAlertsBadge()])
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function handleRunMonitor() {
     setBusy(true)
     try {
@@ -1060,10 +1083,13 @@ export default function Workspace({ feature }: { feature: string }) {
                 </label>
               </div>
               <div className="row-actions">
+                <button type="button" disabled={busy} onClick={() => void handleTriggerLiveDelivery()}>
+                  {busy ? 'Delivering…' : 'Trigger Live Delivery'}
+                </button>
                 <button type="button" className="btn-secondary" onClick={() => openEmailModal()}>
                   ✉ Compose Email
                 </button>
-                <button type="button" disabled={busy} onClick={() => void handleRunMonitor()}>
+                <button type="button" className="btn-secondary" disabled={busy} onClick={() => void handleRunMonitor()}>
                   {busy ? 'Checking…' : 'Run Stock & Expiry Check'}
                 </button>
               </div>

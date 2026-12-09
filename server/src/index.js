@@ -17,7 +17,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 function buildPlanningAndQuality(inventory, forecasts, medMap) {
   const planning = new Map();
   for (const lot of inventory) {
-    const id = lot.facility_id + '::' + lot.medicine_id;
+    const id = `${lot.facility_id}::${lot.medicine_id}`;
     if (!planning.has(id)) {
       planning.set(id, {
         facility: lot.facility_id,
@@ -31,7 +31,7 @@ function buildPlanningAndQuality(inventory, forecasts, medMap) {
   }
   let published = null, oldestOrigin = null, fallback = false;
   for (const row of forecasts) {
-    planning.get(row.facility_id + '::' + row.medicine_id)?.days.push({
+    planning.get(`${row.facility_id}::${row.medicine_id}`)?.days.push({
       date: row.forecast_date,
       demand: row.predicted_demand,
     });
@@ -57,7 +57,13 @@ app.use(cors({
         'http://127.0.0.1:3100',
       ],
 }));
-app.use(express.json());
+app.use((_req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'no-referrer');
+  next();
+});
+app.use(express.json({ limit: '256kb' }));
 
 app.get('/health', async (_req, res) => {
   let mlStatus = 'unreachable';
@@ -86,6 +92,11 @@ app.get('/api/me', (req, res) => res.json({ facility_id: req.facility, network_a
 app.get('/api/dashboard', async (req, res) => {
   try {
     const facilityFilter = String(req.query.facility_id || req.facility || '');
+    const cacheKey = `${req.facility || 'network'}::${facilityFilter}`;
+    const cached = dashboardCache.get(cacheKey);
+    if (cached && cached.until > Date.now()) {
+      return res.json(cached.payload);
+    }
     const [medicines, inventory, forecasts, notifications] = await Promise.all([
       db.getMedicines(),
       db.getInventory(),
@@ -167,7 +178,7 @@ app.get('/api/dashboard', async (req, res) => {
       ? redist.proposals.filter((p) => p.from_facility === req.facility || p.to_facility === req.facility)
       : redist.proposals;
 
-    res.json({
+    const payload = {
       planning,
       quality,
       redistributionSummary: summarizePlan(scopedProposals, visible(req, redist.insights)),
@@ -184,7 +195,10 @@ app.get('/api/dashboard', async (req, res) => {
       stockByMedicineChart,
       demandVsStockChart,
       recentAlerts: filteredNotifs.slice(0, 8),
-    });
+    };
+    if (dashboardCache.size >= 64) dashboardCache.clear();
+    dashboardCache.set(cacheKey, { payload, until: Date.now() + 3000 });
+    res.json(payload);
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -206,7 +220,7 @@ app.get('/api/inventory', async (req, res) => {
     let rows = inventory.map((item) => {
       const med = medMap.get(item.medicine_id);
       const minLimit = Number(med?.min_stock_limit ?? 20);
-      const isLowStock = totals.get(item.facility_id + "::" + item.medicine_id) < minLimit;
+      const isLowStock = totals.get(`${item.facility_id}::${item.medicine_id}`) < minLimit;
       const isExpired = Boolean(item.expiry_date && item.expiry_date < todayIso);
       const isExpiringSoon = Boolean(item.expiry_date && item.expiry_date <= expiryCutoff);
       return {
@@ -300,7 +314,7 @@ app.post('/api/inventory', async (req, res) => {
       reason: 'Initial batch created',
     });
 
-    planCache = new Map();
+    invalidateCaches();
     forecastsDirty = true;
     const monitorResult = await runStockMonitor();
     res.status(201).json({ item: created, newAlerts: visible(req, monitorResult.created) });
@@ -349,7 +363,7 @@ app.put('/api/inventory/:id', async (req, res) => {
       });
     }
 
-    planCache = new Map();
+    invalidateCaches();
     forecastsDirty = true;
     const monitorResult = await runStockMonitor();
     res.json({ item: updated, newAlerts: visible(req, monitorResult.created) });
@@ -384,7 +398,7 @@ app.post('/api/inventory/:id/adjust', async (req, res) => {
       reason: reason || (type === 'receipt' ? 'Stock receipt' : 'Dispensed / issued'),
     });
 
-    planCache = new Map();
+    invalidateCaches();
     forecastsDirty = true;
     const monitorResult = await runStockMonitor();
     res.json({ item: updated, newAlerts: visible(req, monitorResult.created) });
@@ -398,7 +412,7 @@ app.delete('/api/inventory/:id', async (req, res) => {
     const item = await db.getInventoryById(req.params.id);
     if (!item || (req.facility && item.facility_id !== req.facility)) return res.sendStatus(404);
     await db.deleteInventory(req.params.id);
-    planCache = new Map();
+    invalidateCaches();
     forecastsDirty = true;
     const monitorResult = await runStockMonitor();
     res.json({ deleted: true, newAlerts: visible(req, monitorResult.created) });
@@ -507,7 +521,7 @@ app.post('/api/forecasting/run', async (req, res) => {
     }));
 
     await db.replaceForecasts(facility_id, medicine_id, rowsToSave);
-    planCache = new Map();
+    invalidateCaches();
     const monitorResult = await runStockMonitor();
 
     res.json({
@@ -556,6 +570,7 @@ app.post('/api/alerts/:id/acknowledge', async (req, res) => {
       status: 'acknowledged',
       acknowledged_at: new Date().toISOString(),
     });
+    invalidateCaches(true);
     res.json({ item: updated });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -565,6 +580,7 @@ app.post('/api/alerts/:id/acknowledge', async (req, res) => {
 app.post('/api/alerts/check', async (req, res) => {
   try {
     const result = await runStockMonitor();
+    invalidateCaches(true);
     result.created = visible(req, result.created);
     res.json(result);
   } catch (err) {
@@ -572,19 +588,27 @@ app.post('/api/alerts/check', async (req, res) => {
   }
 });
 
-const emailHits = new Map();
-function checkEmailRateLimit(req, res) {
-  const ip = req.ip || 'local';
-  const now = Date.now();
-  const recent = (emailHits.get(ip) || []).filter((t) => now - t < 60000);
-  if (recent.length >= 15) {
-    res.status(429).json({ error: 'Too many email requests. Please wait a minute.' });
-    return false;
-  }
-  recent.push(now);
-  emailHits.set(ip, recent);
-  return true;
+function createRateLimiter(maxHits, windowMs, message) {
+  const hits = new Map();
+  return (req, res) => {
+    const ip = req.ip || 'local';
+    const now = Date.now();
+    const recent = (hits.get(ip) || []).filter((t) => now - t < windowMs);
+    if (recent.length >= maxHits) {
+      res.status(429).json({ error: message });
+      return false;
+    }
+    recent.push(now);
+    hits.set(ip, recent);
+    return true;
+  };
 }
+const checkEmailRateLimit = createRateLimiter(15, 60000, 'Too many email requests. Please wait a minute.');
+const checkExplainRateLimit = createRateLimiter(
+  Number(process.env.EXPLAIN_RATE_LIMIT || 30),
+  60000,
+  'Too many explanation requests. Please wait a minute.'
+);
 
 app.post('/api/alerts/:id/send-email', async (req, res) => {
   if (!checkEmailRateLimit(req, res)) return;
@@ -606,6 +630,65 @@ app.post('/api/alerts/:id/send-email', async (req, res) => {
     });
 
     res.json({ item: updated, mailResult });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/alerts/deliver', async (req, res) => {
+  if (!checkEmailRateLimit(req, res)) return;
+  try {
+    const openAlerts = visible(req, await db.getNotifications()).filter((n) => n.status === 'open');
+    const pending = openAlerts.filter((n) => !n.email_sent);
+    const scope = req.facility || 'Network';
+    const recipient = String(req.body?.recipient || config.brevoAlertRecipient || '').trim();
+    if (!recipient) {
+      return res.status(400).json({ error: 'No recipient email configured (BREVO_ALERT_RECIPIENT).' });
+    }
+
+    const sorted = [...(pending.length ? pending : openAlerts)].sort((a, b) =>
+      (a.severity === 'critical' ? 0 : 1) - (b.severity === 'critical' ? 0 : 1)
+    );
+    const criticalCount = openAlerts.filter((n) => n.severity === 'critical').length;
+    const preview = sorted
+      .slice(0, 10)
+      .map((n, i) => `${i + 1}. [${String(n.severity || 'warning').toUpperCase()}] ${n.facility_id} · ${n.medicine_id}: ${n.message}`)
+      .join('\n');
+    const summaryText = openAlerts.length
+      ? `Live Alert Delivery (${scope})\n• Open alerts: ${openAlerts.length} (${criticalCount} critical, ${pending.length} pending email)\n\nTop priority items:\n${preview}${sorted.length > 10 ? `\n…and ${sorted.length - 10} more open alerts in MedGrid.` : ''}`
+      : `Live Alert Delivery (${scope})\n• Open alerts: 0\n\nAll monitored facilities are currently within healthy thresholds.`;
+
+    const mailResult = await sendAlertEmail(
+      {
+        alert_type: sorted[0]?.alert_type || 'low_stock',
+        severity: criticalCount > 0 ? 'critical' : openAlerts.length > 0 ? 'warning' : 'info',
+        facility_id: scope,
+        medicine_id: `${openAlerts.length} Open`,
+        message: summaryText,
+      },
+      recipient,
+      `[MedGrid · LIVE] ${scope} Alert Digest (${openAlerts.length} Open)`,
+      summaryText
+    );
+
+    if (mailResult.sent && pending.length) {
+      await Promise.all(
+        pending.map((n) =>
+          db.updateNotification(n.id, {
+            email_sent: true,
+            email_status: mailResult.status,
+            email_provider_id: mailResult.providerId,
+          })
+        )
+      );
+      invalidateCaches(true);
+    }
+
+    res.json({
+      mailResult,
+      openCount: openAlerts.length,
+      deliveredCount: mailResult.sent ? pending.length : 0,
+    });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -673,11 +756,11 @@ async function runBackgroundForecastCycle() {
         body: JSON.stringify({ items: batchItems }),
         signal: AbortSignal.timeout(15000),
       });
-      if (!mlRes.ok) throw new Error('Prediction service returned HTTP ' + mlRes.status);
+      if (!mlRes.ok) throw new Error(`Prediction service returned HTTP ${mlRes.status}`);
       const { results } = await mlRes.json();
-      const expected = new Map(batchItems.map(item => [item.facility_id+'::'+item.medicine_id, item.horizon]));
+      const expected = new Map(batchItems.map(item => [`${item.facility_id}::${item.medicine_id}`, item.horizon]));
       for (const r of results || []) {
-        const key = r.facility_id+'::'+r.medicine_id;
+        const key = `${r.facility_id}::${r.medicine_id}`;
         if (!expected.has(key) || r.predictions?.length !== expected.get(key) ||
             new Set(r.predictions.map(p=>p.forecast_date)).size !== r.predictions.length)
           throw new Error('Incomplete batch prediction');
@@ -702,7 +785,7 @@ async function runBackgroundForecastCycle() {
       }
       await db.replaceAllForecasts(allRows);
     }
-    planCache = new Map();
+    invalidateCaches();
     forecastsDirty = false;
     await runStockMonitor();
   } catch (err) {
@@ -714,6 +797,11 @@ async function runBackgroundForecastCycle() {
 
 // 5. Smart Resource Redistribution & AI Decision Intelligence
 let planCache = new Map();
+let dashboardCache = new Map();
+function invalidateCaches(onlyDashboard = false) {
+  dashboardCache = new Map();
+  if (!onlyDashboard) planCache = new Map();
+}
 async function loadRedistributionPlan(transitDays) {
   const cache = planCache;
   const cached = cache.get(transitDays);
@@ -740,6 +828,7 @@ async function loadRedistributionPlan(transitDays) {
 }
 
 app.post('/api/redistribution/explain', async (req, res) => {
+  if (!checkExplainRateLimit(req, res)) return;
   try {
     const days = Number(req.body?.transit_days ?? 1);
     if (!Number.isInteger(days) || days < 0 || days > 14) return res.status(400).json({ error: 'Invalid transit time.' });
@@ -747,7 +836,8 @@ app.post('/api/redistribution/explain', async (req, res) => {
     const insight = visible(req, plan.insights).find(item => item.id === req.body?.id);
     if (!insight) return res.status(404).json({ error: 'Planning insight no longer available.' });
     res.json(await explainInsight(insight));
-  } catch {
+  } catch (err) {
+    console.error('Gemini explanation failed:', err?.message || err);
     res.status(503).json({ error: 'Gemini explanation unavailable. See the planner recommendation.' });
   }
 });
@@ -793,7 +883,7 @@ app.post('/api/redistribution/execute', async (req, res) => {
 
     await db.transferLot({ source: from_facility, destination: to_facility, medicine: medicine_id, lot: lot_number, units: qty });
 
-    planCache = new Map();
+    invalidateCaches();
     forecastsDirty = true;
     const monitorResult = await runStockMonitor().catch(() => ({ created: [] }));
     res.json({

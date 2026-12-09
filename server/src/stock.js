@@ -5,7 +5,7 @@ export function usableUnits(lot, day) {
 export function stockTotals(lots, day) {
   const result = new Map();
   for (const lot of lots) {
-    const key = lot.facility_id + '::' + lot.medicine_id;
+    const key = `${lot.facility_id}::${lot.medicine_id}`;
     result.set(key, (result.get(key) || 0) + usableUnits(lot, day));
   }
   return result;
