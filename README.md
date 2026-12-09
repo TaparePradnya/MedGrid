@@ -1,288 +1,189 @@
-# MedGrid
+# 🏥 MedGrid: Smart Medicine Inventory & ML Demand Forecasting Platform
+### Multi-Facility Real-Time Stock Intelligence, LightGBM Forecasting & Automated Alerting
+#### Powered by Next.js 16, Node.js + Express, Python FastAPI (LightGBM), Supabase Realtime & Brevo
 
-**Smart Medicine Inventory Intelligence, Demand Forecasting & Automated Alerting Platform**
-
-![Next.js](https://img.shields.io/badge/Next.js-16-000000?logo=nextdotjs&logoColor=white)
-![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=black)
-![Node.js](https://img.shields.io/badge/Node.js-22-339933?logo=nodedotjs&logoColor=white)
-![Express](https://img.shields.io/badge/Express-4.21-000000?logo=express&logoColor=white)
-![FastAPI](https://img.shields.io/badge/FastAPI-0.121-009688?logo=fastapi&logoColor=white)
-![LightGBM](https://img.shields.io/badge/LightGBM-4.6.0-02569B)
-![Supabase](https://img.shields.io/badge/Supabase-PostgreSQL%20%26%20Realtime-3ECF8E?logo=supabase&logoColor=white)
-![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
-
-MedGrid is a full-stack medical supply-chain platform for multi-facility medicine inventory management, recursive LightGBM demand forecasting, batch expiry monitoring, and deduplicated transactional email alerting.
+[![Next.js](https://img.shields.io/badge/Frontend-Next.js%2016-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://nextjs.org/)
+[![Node.js](https://img.shields.io/badge/Backend-Node.js%2022%20%2B%20Express-339933?logo=nodedotjs&logoColor=white)](https://expressjs.com/)
+[![FastAPI](https://img.shields.io/badge/ML%20Service-FastAPI%200.121-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
+[![LightGBM](https://img.shields.io/badge/Model-LightGBM%204.6.0-02569B)](https://lightgbm.readthedocs.io/)
+[![Supabase](https://img.shields.io/badge/Database-Supabase%20PostgreSQL%20%26%20Realtime-3ECF8E?logo=supabase&logoColor=white)](https://supabase.com/)
+[![Brevo](https://img.shields.io/badge/Email-Brevo%20API%20%26%20SMTP-0B996E)](https://www.brevo.com/)
+[![Docker](https://img.shields.io/badge/Deploy-Docker%20Compose-2496ED?logo=docker&logoColor=white)](https://docs.docker.com/compose/)
 
 ---
 
-## Table of Contents
+## 🌐 Application Views & Local Endpoints
 
-1. [Project Overview](#1-project-overview)
-2. [Key Features](#2-key-features)
-3. [Tech Stack](#3-tech-stack)
-4. [System Architecture](#4-system-architecture)
-5. [Project Workflow](#5-project-workflow)
-6. [Installation & Setup](#6-installation--setup)
-7. [Environment Variables](#7-environment-variables)
-8. [Usage Guide](#8-usage-guide)
-9. [Project Structure](#9-project-structure)
-10. [Screenshots / Demo](#10-screenshots--demo)
-11. [API Documentation](#11-api-documentation)
-12. [Model Details](#12-model-details)
-13. [Limitations & Future Enhancements](#13-limitations--future-enhancements)
-14. [Contributing Guidelines](#14-contributing-guidelines)
-15. [License & Contact](#15-license--contact)
+> **Deployment Note:** No public hosted deployment URL is currently configured in this repository. Screenshots are not yet included. Below are the local development and Docker Compose endpoints.
+
+| Portal / Service | Local (`demo.sh`) | Docker Compose | Description |
+| :--- | :--- | :--- | :--- |
+| **Landing Page** | [http://localhost:3000](http://localhost:3000) | [http://localhost:3100](http://localhost:3100) | Network overview (`F001`–`F005`) and workflow introduction |
+| **Operations Dashboard** | [http://localhost:3000/app](http://localhost:3000/app) | [http://localhost:3100/app](http://localhost:3100/app) | Live KPIs, Bento Grid charts, medicine watchlist, and recent alerts |
+| **Inventory Control** | [http://localhost:3000/app/inventory](http://localhost:3000/app/inventory) | [http://localhost:3100/app/inventory](http://localhost:3100/app/inventory) | Batch/lot CRUD, `+ Stock` / `- Issue` adjustments, search & filters |
+| **ML Demand Forecasting** | [http://localhost:3000/app/forecasting](http://localhost:3000/app/forecasting) | [http://localhost:3100/app/forecasting](http://localhost:3100/app/forecasting) | 7/14/30-day LightGBM demand forecasts and shortage risk dates |
+| **Alerts & Email Console** | [http://localhost:3000/app/alerts](http://localhost:3000/app/alerts) | [http://localhost:3100/app/alerts](http://localhost:3100/app/alerts) | Low-stock, expiry, and ML shortage alerts with Brevo email modal |
+| **Express API Health** | [http://localhost:8000/health](http://localhost:8000/health) | [http://localhost:8100/health](http://localhost:8100/health) | Reports API, database mode, ML service, and Brevo status |
+| **Python ML Service** | [http://localhost:8001/health](http://localhost:8001/health) | [http://localhost:8001/health](http://localhost:8001/health) | FastAPI health check (`model_loaded`, `model_version`, `trained_through`) |
 
 ---
 
-## 1. Project Overview
+## 📖 Executive Summary & Core Mission
 
-### Problem Statement
-Healthcare facilities and regional medical networks frequently experience preventable stockouts of essential medicines alongside financial and clinical waste from expired inventory batches. Static reorder thresholds alone fail to capture day-of-week demand shifts, facility-specific consumption trends, and upcoming lot expirations across distributed locations.
+### The Critical Challenge in Multi-Facility Medicine Supply
+Healthcare networks managing essential medicines across multiple clinics and warehouses face recurring operational blind spots:
+- **Preventable Stockouts**: Static minimum thresholds cannot anticipate day-of-week demand spikes or multi-day consumption trends across individual facilities.
+- **Expired Batch Waste**: Without lot-level expiry tracking, expired units remain counted in aggregate totals and are not flagged before dispensing.
+- **Alert Fatigue**: Naive threshold checks emit duplicate notifications on every polling cycle instead of deduplicating and auto-resolving recovered items.
+- **Fragmented Visibility**: Facility staff need isolated views of their own stock, while network administrators require cross-facility aggregation.
 
-### Proposed Solution
-MedGrid unifies **batch-level inventory control**, **deterministic stock and expiry monitoring**, and **machine-learning demand forecasting** into a single operational workspace:
-- Tracks usable (non-expired) stock per lot across multiple facilities (`F001`–`F005`) and medicines (`M001`–`M020`).
-- Runs a dedicated **Python FastAPI + LightGBM** microservice (`ml_service/`) to project 7-, 14-, and 30-day demand and detect future stockout dates.
-- Automatically generates deduplicated alerts and dispatches formatted **Brevo** email notifications when stock falls below minimum limits, batches approach expiry, or ML forecasts predict unmet demand.
-- Operates seamlessly with **Supabase PostgreSQL & Realtime** in production or a zero-configuration **local seeded JSON store** (`server/data/local_db.json`) for offline demos.
+### The MedGrid Solution
+**MedGrid** delivers a full-stack **Smart Medicine Inventory & Demand Intelligence Platform** spanning 5 facilities (`F001`–`F005`) and 20 medicines (`M001`–`M020`).
 
-### Project Objectives
-- **Prevent Stockouts:** Identify projected shortages up to 90 days ahead using recursive LightGBM forecasting.
-- **Reduce Expiry Waste:** Track lot-level expiry dates inclusively and flag batches within a configurable warning window (`EXPIRY_WARNING_DAYS`, default `30` days).
-- **Eliminate Alert Fatigue:** Deduplicate open alerts using deterministic `dedupe_key` identifiers and auto-resolve alerts once stock or forecast health recovers.
-- **Enforce Facility Isolation:** Scope data access to individual facilities or network-wide administrators via Supabase JWT `app_metadata` claims and PostgreSQL Row Level Security (RLS).
+The platform combines a **Next.js 16 + React 19** operational workspace, a **Node.js + Express** API with deterministic stock/expiry monitoring, a dedicated **Python FastAPI + LightGBM** forecasting microservice (`ml_service/`), **Supabase PostgreSQL & Realtime** (with a zero-config local JSON fallback), and **Brevo** transactional email alerting.
 
 ---
 
-## 2. Key Features
-
-- **Real-Time Operations Dashboard (`/app`):** Live KPIs (total medicines, available usable stock, low-stock count, predicted 14-day shortages), interactive SVG charts (14-day Demand vs. Projected Stock line chart, Stock vs. Minimum Limit bar chart), medicine watchlist, and recent active alerts.
-- **Batch & Lot Inventory Control (`/app/inventory`):** Full CRUD for medicine batches, quick `+ Stock` (receipt) and `- Issue` (dispense) adjustments, automatic transaction audit logging, search by code/name/lot/category, status filtering (`low_stock`, `expiring_soon`, `healthy`), and pagination.
-- **ML Demand Forecasting (`/app/forecasting`):** On-demand and background 7-, 14-, and 30-day demand forecasts per facility and medicine, projected stock depletion trajectory, demand coverage donut chart, and first predicted shortage date.
-- **Automated Alerting & Brevo Email Dispatch (`/app/alerts`):** Monitors `low_stock`, `expiring_soon`, and `predicted_shortage` conditions; provides toast notifications, alert acknowledgement, manual monitor triggers, and a custom/alert **Send Email** modal backed by Brevo REST API v3 or SMTP relay.
-- **Dual Storage & Realtime Mode:** Connects to Supabase PostgreSQL with `postgres_changes` live subscriptions, or automatically seeds `server/data/local_db.json` from `consumption.csv` and `predictions.csv` when Supabase credentials are omitted.
-- **Role-Based Facility Access:** Supports Supabase Auth JWT `app_metadata` (`facility_id` or `network_admin: true`) with PostgreSQL RLS policies (`supabase/forecast_access.sql`), plus local demo tokens (`demo-network`, `demo-F001`–`demo-F005`) when `MEDGRID_DEMO=1`.
-
----
-
-## 3. Tech Stack
-
-| Layer | Technologies & Versions |
-| :--- | :--- |
-| **Frontend** | Next.js `^16.0.0`, React `^19.2.0`, TypeScript `^5.8.0`, Custom SVG Charts, CSS |
-| **Backend API** | Node.js 22 (ESM), Express `^4.21.2`, `cors` `^2.8.5`, `dotenv` `^16.4.7` |
-| **ML Inference Service** | Python 3.12, FastAPI `0.121.3`, Uvicorn `0.38.0`, LightGBM `4.6.0`, scikit-learn `>=1.5,<2`, pandas `>=2.2,<3`, numpy `>=1.26`, joblib `>=1.4`, Pydantic `>=2.0` |
-| **Database & Realtime** | Supabase PostgreSQL (`@supabase/supabase-js` `^2.49.0`), Supabase Realtime (`postgres_changes`), PostgreSQL RLS & PL/pgSQL RPCs; Local JSON fallback store |
-| **Email & Notifications** | Brevo Transactional Email API v3 (`https://api.brevo.com/v3/smtp/email`), Nodemailer `^10.6.4` (Brevo SMTP relay) |
-| **DevOps & Containerization** | Docker, Docker Compose (`compose.yaml`), Bash (`scripts/demo.sh`) |
-
----
-
-## 4. System Architecture
+## 🏗️ System Architecture
 
 ```mermaid
-flowchart LR
-    UI["Next.js Frontend<br/>(:3000 local / :3100 Docker)<br/>Dashboard · Inventory · Forecasting · Alerts"]
-    API["Node.js + Express API<br/>(:8000 local / :8100 Docker)<br/>Auth · CRUD · Stock Monitor · Scheduler"]
-    ML["Python FastAPI + LightGBM<br/>(:8001)<br/>/predict · /predict-batch"]
-    DB[("Supabase PostgreSQL<br/>(or local_db.json)")]
-    RT["Supabase Realtime<br/>(postgres_changes)"]
-    Brevo["Brevo Email Service<br/>(REST v3 API / SMTP)"]
+flowchart TD
+    subgraph DataSources["1. Seed Data & Transaction Stream"]
+        CSV["Historical Consumption (consumption.csv · 36,500 rows)"]
+        PREDS["Baseline Forecast Seed (predictions.csv · 1,400 rows)"]
+        MUTATIONS["Live Stock Receipts, Issues & Adjustments"]
+    end
 
-    UI -->|"REST JSON + Bearer Token"| API
-    RT <-->|"Live Table Subscriptions"| UI
-    API -->|"Read / Write & RPCs"| DB
-    API -->|"Single & Batch Inference"| ML
-    API -->|"Deduplicated Alert & Summary Emails"| Brevo
-```
+    subgraph MLPipeline["2. Python FastAPI + LightGBM Service (:8001)"]
+        PREP["Series Preparation (Daily Aggregation, Zero-Fill & 28-Day Padding)"]
+        FEATS["12-Feature Engineering (Lags, Rolling Mean/Std, Trend Ratio, Calendar)"]
+        LGBM["LGBMRegressor Recursive Inference (7 / 14 / 30 / up to 90 Days)"]
+        FALLBACK["Cold-Start Moving Average Fallback (0.6×mean_7 + 0.4×mean_28)"]
 
-### Architectural Highlights
-- **ML Exclusivity:** The Python FastAPI service (`ml_service/app.py`) is used exclusively for demand forecasting. Threshold checks (`low_stock`, `expiring_soon`, `predicted_shortage`) are evaluated deterministically in `server/src/monitor.js`.
-- **Atomic Forecast Publication:** In Supabase mode, `server/src/db.js` calls the `publish_forecasts` PL/pgSQL function (`supabase/forecast_access.sql`), which acquires a transaction-level advisory lock (`pg_advisory_xact_lock(708121)`) to replace forecast rows atomically.
-- **Usable Stock Semantics:** `server/src/stock.js` treats expiry dates as inclusive (`expiry_date < today` is expired and excluded from `usableUnits`).
-- **Backend Secret Isolation:** `SUPABASE_SERVICE_ROLE_KEY` and `BREVO_API_KEY` remain strictly on the Express backend and are never exposed to the browser bundle.
+        PREP --> FEATS --> LGBM
+        FEATS -. "Unseen Pair / No .pkl" .-> FALLBACK
+    end
 
----
+    subgraph Backend["3. Node.js + Express API (:8000 / :8100)"]
+        AUTH["Auth Middleware (Supabase JWT / Demo Tokens)"]
+        ROUTES["REST API (/api/dashboard, /inventory, /forecasting, /alerts, /email)"]
+        MONITOR["Deterministic Stock & Expiry Monitor (runStockMonitor · 60s loop)"]
+        BGF["Background Batch Forecast Loop (runBackgroundForecastCycle · 120s loop)"]
+        BREVO["Brevo Email Dispatcher (REST v3 API & Nodemailer SMTP)"]
+    end
 
-## 5. Project Workflow
+    subgraph Persistence["4. Dual Storage & Realtime Layer"]
+        SUPABASE["Supabase PostgreSQL + RLS + publish_forecasts RPC"]
+        REALTIME["Supabase Realtime (postgres_changes)"]
+        LOCALDB["Local Seeded Store (server/data/local_db.json)"]
+    end
 
-1. **Startup & Seeding:**
-   - On launch, `server/src/index.js` checks whether `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are configured. If not, `server/src/db.js` auto-seeds `server/data/local_db.json` from `consumption.csv` (last 45 days of history per facility/medicine) and `predictions.csv`.
-   - `runStockMonitor()` runs immediately on startup and every `MONITOR_INTERVAL_MS` (default `60000` ms).
-   - `runBackgroundForecastCycle()` runs 4 seconds after startup and every `120000` ms whenever `forecastsDirty` is flagged by inventory mutations.
-2. **Inventory Mutation:**
-   - Creating, editing, adjusting (`receipt`/`issue`), or deleting a batch via `/api/inventory` updates the batch, writes an audit record to `transactions`, sets `forecastsDirty = true`, and runs `runStockMonitor()`.
-3. **ML Demand Forecasting:**
-   - Triggered manually via `POST /api/forecasting/run` or automatically in batch via `runBackgroundForecastCycle()`.
-   - Express aggregates up to 45 days of recent `transactions` and current usable stock, then calls `POST /predict` or `POST /predict-batch` on `ml_service`.
-   - Forecast results are persisted via `replaceForecasts` / `replaceAllForecasts`, followed by a stock monitor pass.
-4. **Alert Deduplication & Email Dispatch:**
-   - `runStockMonitor()` generates `dedupe_key` strings (`low_stock:<facility>:<medicine>`, `expiring_soon:<facility>:<medicine>:<lot>`, `predicted_shortage:<facility>:<medicine>`).
-   - Existing open/acknowledged alerts with the same `dedupe_key` are not duplicated; healthy pairs are automatically marked `resolved`.
-   - New alerts asynchronously trigger `sendAlertEmail()` via Brevo and record delivery metadata (`email_sent`, `email_status`, `email_provider_id`).
+    subgraph Presentation["5. Next.js 16 + React 19 Web Workspace (:3000 / :3100)"]
+        DASH["Dashboard (/app) · KPIs & Bento Grid Charts"]
+        INV["Inventory (/app/inventory) · Lot CRUD & Stock Adjustments"]
+        FORE["Forecasting (/app/forecasting) · Demand Trajectory & Coverage"]
+        ALERTS["Alerts (/app/alerts) · Deduplicated Feed & Email Modal"]
+    end
 
----
-
-## 6. Installation & Setup
-
-### Option A: Docker Compose (Recommended)
-
-**Prerequisites:** Docker Desktop or Docker Engine with Compose v2.20+.
-
-From the project root:
-
-```sh
-docker compose up -d --build --wait --wait-timeout 180
-```
-
-Verify running services:
-- **Frontend:** [http://localhost:3100](http://localhost:3100) (Workspace at [http://localhost:3100/app](http://localhost:3100/app))
-- **Express API Health:** [http://localhost:8100/health](http://localhost:8100/health)
-- **Python ML Service Health:** [http://localhost:8001/health](http://localhost:8001/health)
-
-To stop the stack:
-
-```sh
-docker compose down
+    CSV --> LOCALDB
+    PREDS --> LOCALDB
+    MUTATIONS --> ROUTES
+    ROUTES --> AUTH
+    ROUTES <--> SUPABASE
+    ROUTES <--> LOCALDB
+    BGF -->|"POST /predict-batch"| PREP
+    ROUTES -->|"POST /predict"| PREP
+    LGBM --> BGF
+    LGBM --> ROUTES
+    ROUTES --> MONITOR
+    BGF --> MONITOR
+    MONITOR --> BREVO
+    ROUTES --> BREVO
+    SUPABASE <--> REALTIME
+    REALTIME --> Presentation
+    Presentation <-->|"REST JSON + Bearer Token"| ROUTES
 ```
 
 ---
 
-### Option B: Local Development (Without Docker)
+## 🔬 LightGBM Demand Forecasting & Backtesting Pipeline
 
-**Prerequisites:** Node.js 22+, Python 3.12+, npm.
+Demand forecasting is isolated exclusively in `ml_service/` (`lightgbm==4.6.0`), trained on `consumption.csv` (`36,500` daily records across `F001`–`F005` and `M001`–`M020` through `2026-12-06`):
 
-1. **Set up Python ML environment & train the model:**
-   ```sh
-   python3 -m venv .venv
-   .venv/bin/pip install -r ml_service/requirements.txt
-   .venv/bin/python ml_service/train_model.py
-   ```
-   *(Optional: Regenerate recursive backtest metrics in `ml_service/backtest.json`)*
-   ```sh
-   .venv/bin/python -m ml_service.backtest
-   ```
+| Stage | Component | Technical Implementation | Purpose & Output |
+| :--- | :--- | :--- | :--- |
+| **1** | **Series Preparation** | `_prepare_series()` in `ml_service/app.py` | Aggregates same-day `requested_qty`, zero-fills missing calendar days, and left-pads series shorter than 28 days with their mean. |
+| **2** | **Feature Engineering** | 12-feature vector (`FEATURES`) | Extracts `facility_id`, `medicine_id` (categorical), `weekday`, `is_weekend`, `month`, `lag_1`, `lag_7`, `lag_14`, `mean_7`, `mean_28`, `std_7`, and `trend_ratio` (`mean_7 / (mean_28 + 1.0)`). |
+| **3** | **Model Training** | `LGBMRegressor` in `ml_service/train_model.py` | `n_estimators=150`, `learning_rate=0.04`, `num_leaves=23`, `min_child_samples=25`, `subsample=0.85`, `colsample_bytree=0.85`. Validated on final 28 days, then refit on full history (`demand_model.pkl`). |
+| **4** | **Recursive Inference** | `/predict` & vectorized `/predict-batch` | Predicts `demand = max(0, booster.predict(...))` step-by-step up to `horizon` days, appending each prediction to update rolling lags/means and computing `projected_stock`, `projected_unmet_demand`, and `stockout_predicted`. |
+| **5** | **Cold-Start Fallback** | `moving-avg-fallback` | Automatically engages `0.6 * mean_7 + 0.4 * mean_28` when `demand_model.pkl` is missing or a `(facility_id, medicine_id)` pair was unseen during training. |
 
-2. **Install Backend & Frontend dependencies:**
-   ```sh
-   npm install --prefix server
-   npm ci --prefix frontend
-   ```
+### Evaluation & Backtest Metrics
+- **Holdout Validation (`ml_service/metrics.json`):** `MAE = 3.1513` (`model_version: "lightgbm-colab-v2"`, `36,500` rows, trained through `2026-12-06`).
+- **4-Origin Recursive Backtest (`ml_service/backtest.py` & `ml_service/backtest.json`):** Evaluated across 4 weekly origins (`2026-10-16` to `2026-11-06`) against a 7-day moving-average baseline:
 
-3. **Configure Supabase & Brevo (Optional — skip for local seeded mode):**
-   - Create `server/.env` and `frontend/.env.local` using the templates in [Environment Variables](#7-environment-variables).
-   - In the Supabase SQL Editor, execute `supabase/schema.sql` followed by `supabase/forecast_access.sql`.
-   - Seed Supabase with initial data:
-     ```sh
-     npm run seed --prefix server
-     ```
-   - For Supabase Auth users, assign `app_metadata` via an administrator:
-     - Facility user: `{"facility_id": "F001"}`
-     - Network administrator: `{"network_admin": true}`
-
-4. **Start all 3 services:**
-   ```sh
-   ./scripts/demo.sh
-   ```
-   Open [http://localhost:3000/app](http://localhost:3000/app).
-
-5. **Run Backend Unit Tests:**
-   ```sh
-   node --test server/src/access.test.js server/src/stock.test.js
-   ```
+| Horizon | LightGBM MAE | 7-Day Baseline MAE | Observations | Missed Shortages (Actual, No Receipts) |
+| :--- | :---: | :---: | :---: | :---: |
+| **7 Days** | `3.124` | `3.288` | 2,800 | `0 / 320` |
+| **14 Days** | `3.125` | `3.283` | 5,600 | `0 / 320` |
+| **30 Days** | `3.168` | `3.288` | 12,000 | `0 / 320` |
 
 ---
 
-## 7. Environment Variables
+## 📐 Inclusive Expiry & Deterministic Stock Monitoring
 
-> **Note:** No `.env.example` file is currently committed in the repository. Create `server/.env` and `frontend/.env.local` (for local runs) or a root `.env` (for Docker Compose) using the templates below. Never commit real credentials or API keys.
+Stock health and alert generation are handled deterministically in `server/src/stock.js` and `server/src/monitor.js`:
 
-### Backend (`server/.env`)
-
-```dotenv
-# Server & Service URLs
-PORT=8000
-FRONTEND_ORIGIN=http://localhost:3000
-ML_SERVICE_URL=http://127.0.0.1:8001
-
-# Demo Persona Auth (set to 1 to allow demo-network / demo-F001..F005 tokens when Supabase is unconfigured)
-MEDGRID_DEMO=1
-
-# Supabase (leave blank to use local_db.json)
-SUPABASE_URL=https://your-project.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
-
-# Brevo Email Notifications (optional)
-# Supports Brevo v3 API key (xkeysib-...) or SMTP key (xsmtpsib-...)
-BREVO_API_KEY=your-brevo-api-key
-BREVO_SMTP_USER=your-smtp-user@smtp-brevo.com
-BREVO_SMTP_HOST=smtp-relay.brevo.com
-BREVO_SMTP_PORT=587
-BREVO_SENDER_EMAIL=verified-sender@yourdomain.com
-BREVO_SENDER_NAME=MedGrid Smart Inventory
-BREVO_ALERT_RECIPIENT=ops-team@yourdomain.com
-
-# Monitoring Intervals
-EXPIRY_WARNING_DAYS=30
-MONITOR_INTERVAL_MS=60000
-```
-
-### Frontend (`frontend/.env.local`)
-
-```dotenv
-NEXT_PUBLIC_API_URL=http://localhost:8000
-NEXT_PUBLIC_MEDGRID_DEMO=1
-NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
-NEXT_PUBLIC_SUPABASE_ANON_KEY=your-supabase-anon-key
-```
-
-### Docker Compose (optional root `.env`)
-
-```dotenv
-WEB_PORT=3100
-API_PORT=8100
-ML_PORT=8001
-MEDGRID_DEMO=1
-EXPIRY_WARNING_DAYS=30
-SUPABASE_URL=
-NEXT_PUBLIC_SUPABASE_ANON_KEY=
-```
+1. **Inclusive Expiry Semantics (`usableUnits`)**: A batch is usable on `day` if `expiry_date >= day`. Any batch with `expiry_date < today` contributes `0` units to available stock totals.
+2. **Three Alert Categories**:
+   - `low_stock`: Triggered when aggregated usable stock for `(facility_id, medicine_id)` drops below `min_stock_limit` (severity `critical` if `<= max(5, floor(min_stock_limit * 0.35))`, otherwise `warning`).
+   - `expiring_soon`: Triggered for non-zero batches where `expiry_date <= today + EXPIRY_WARNING_DAYS` (default `30` days; `critical` if already expired, `warning` if upcoming).
+   - `predicted_shortage`: Triggered when stored ML forecasts predict `stockout_predicted = true` (`critical`), citing the earliest `forecast_date` and `projected_unmet_demand`.
+3. **Deduplication & Auto-Resolution**: Each alert uses a deterministic `dedupe_key` (`<alert_type>:<facility_id>:<medicine_id>[:<lot_number>]`) enforced by a partial unique index (`idx_notifications_open_dedupe` where `status = 'open'`) in PostgreSQL. When stock or forecasts recover, `resolveNotificationsByDedupeKeys()` automatically transitions open/acknowledged alerts to `resolved`.
 
 ---
 
-## 8. Usage Guide
+## 🔐 Facility-Scoped Access Control & Atomic Forecast Publication
 
-1. **Landing Page (`/`):** Overview of the five-facility network (`F001`–`F005`) and core workflow with a **Launch dashboard** link to `/app`.
-2. **Dashboard (`/app`):**
-   - Filter metrics by a specific facility or view network-wide totals (`All facilities`).
-   - Inspect KPIs, the 14-day Demand vs. Projected Stock chart, Medicine Watchlist, Stock vs. Minimum Limit bar chart, and Active Notifications.
-3. **Inventory (`/app/inventory`):**
-   - Search by medicine code, name, lot number, or category; filter by facility and stock status.
-   - Click **+ Add Medicine / Batch** to create a new lot (creating new catalog medicines requires network admin privileges).
-   - Use `+ Stock` / `- Issue` on any row to record receipts or dispensations, or edit/delete batches.
-4. **Forecasting (`/app/forecasting`):**
-   - Select a facility, medicine, and horizon (`7`, `14`, or `30` days).
-   - Click **Refresh ML Forecast** to run live inference via `ml_service` and view daily predicted demand, projected stock, unmet demand, and shortage risk.
-5. **Alerts (`/app/alerts`):**
-   - Filter alerts by type (`low_stock`, `predicted_shortage`, `expiring_soon`) and status (`open`, `acknowledged`, `resolved`).
-   - Acknowledge open alerts, trigger an immediate stock/expiry check, or click **Email** (on an alert row or in the top bar) to send formatted notifications via Brevo.
+```text
+Authorization: Bearer <token>
+ ├── Supabase Mode ──▶ supabase.auth.getUser(token) ──▶ app_metadata.network_admin === true  (All facilities)
+ │                                                  └── app_metadata.facility_id = "F001"   (Scoped to F001)
+ └── Demo Mode (MEDGRID_DEMO=1) ───────────────────────▶ "demo-network" / "demo-F001".."demo-F005"
+```
+
+- **PostgreSQL Row Level Security (`supabase/forecast_access.sql`)**: Enables `SELECT` policies (`MedGrid catalog` and `Assigned facility`) for `authenticated` users based on `auth.jwt()->'app_metadata'`, while backend writes use `service_role`.
+- **Atomic Forecast Publication**: `publish_forecasts(payload, facility, medicine)` acquires `pg_advisory_xact_lock(708121)` to delete and insert forecast rows in a single transaction, preventing partial reads during background batch refreshes.
+- **Catalog Protection**: Facility-scoped users can manage batches at their own facility, while creating or editing master catalog items in `medicines` requires network administrator privileges.
 
 ---
 
-## 9. Project Structure
+## 📧 Transactional Alerting & Storage Modes
+
+### 1. Brevo Email Gateway (`server/src/brevo.js`)
+- **Dual Transport Support**: Automatically uses **Nodemailer SMTP** (`smtp-relay.brevo.com:587`) when `BREVO_API_KEY` starts with `xsmtpsib-`, or **Brevo v3 REST API** (`https://api.brevo.com/v3/smtp/email`) for `xkeysib-` keys.
+- **Rate-Limited Endpoints**: Manual email triggers (`/api/alerts/:id/send-email` and `/api/email/send`) are rate-limited to `15` requests per minute per IP.
+- **HTML & Plain-Text Templates**: Dispatches color-coded severity badges (`CRITICAL`, `WARNING`, `INFO`) with HTML-escaped payload fields.
+
+### 2. Dual Storage & Realtime Modes (`server/src/db.js`)
+- **Supabase Cloud Mode**: Activated when `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are set. The frontend subscribes to `postgres_changes` on `medicines`, `inventory`, `forecasts`, and `notifications`.
+- **Local Seeded Mode**: Activated automatically when Supabase credentials are omitted. Auto-seeds `server/data/local_db.json` from `consumption.csv` (last 45 days per pair) and `predictions.csv`, with atomic temp-file writes and 15-second UI alert polling.
+
+---
+
+## 📂 Repository Structure
 
 ```text
 MedGrid/
-├── compose.yaml                     # Multi-container setup (ml_service, api, frontend)
+├── compose.yaml                     # Multi-container Compose stack (ml_service, api, frontend)
 ├── consumption.csv                  # Historical daily consumption dataset (36,500 rows)
 ├── predictions.csv                  # Pre-computed forecast seed data (1,400 rows)
-├── MedGrid_simulation.ipynb         # Exploration / simulation notebook
+├── MedGrid_simulation.ipynb         # Simulation & exploration notebook
 ├── docs/
 │   ├── docker.md                    # Docker notes (note: references an earlier stack)
 │   └── performance-review.md        # Performance review notes
 ├── scripts/
-│   └── demo.sh                      # Starts ML service, Express API, and Next.js dev server
+│   └── demo.sh                      # Launches ML service (:8001), Express API (:8000), Next.js (:3000)
 ├── supabase/
 │   ├── schema.sql                   # Tables, indexes, RLS enablement, Realtime publication
 │   └── forecast_access.sql          # Facility RLS policies & publish_forecasts/current_forecasts RPCs
@@ -292,14 +193,14 @@ MedGrid/
 │   ├── package.json                 # Next.js 16, React 19, Supabase JS client
 │   └── app/
 │       ├── layout.tsx               # Root HTML layout & metadata
-│       ├── page.tsx                 # Marketing / network overview landing page (/)
+│       ├── page.tsx                 # Landing page (/)
 │       ├── style.css                # Application styles
 │       ├── client.ts                # API fetch wrapper & Supabase browser client
 │       ├── charts.tsx               # StockBarChart, DemandLineChart, ForecastDonutChart
 │       ├── planning.tsx             # Reorder & delivery simulation component
-│       ├── workspace.tsx            # Main 4-view workspace shell & state management
+│       ├── workspace.tsx            # 4-view workspace shell & state management
 │       └── app/[[...feature]]/
-│           └── page.tsx             # Dynamic route handler for /app, /app/inventory, /app/forecasting, /app/alerts
+│           └── page.tsx             # Dynamic route handler (/app, /inventory, /forecasting, /alerts)
 ├── server/
 │   ├── Dockerfile                   # Node 22 slim API container
 │   ├── package.json                 # Express, Supabase JS, Nodemailer, CORS, dotenv
@@ -329,165 +230,170 @@ MedGrid/
 
 ---
 
-## 10. Screenshots / Demo
+## 🚀 Quickstart & Local Setup
 
-> **Status:** No application screenshots or hosted live demo URLs are currently included in this repository.
+### 1. Prerequisites
+- Node.js 22+ and npm
+- Python 3.12+
 
-| View | Route | Preview |
-| :--- | :--- | :--- |
-| **Landing Page** | `/` | *[Placeholder: Add screenshot of Landing Page]* |
-| **Dashboard** | `/app` | *[Placeholder: Add screenshot of Bento Grid Dashboard]* |
-| **Inventory Control** | `/app/inventory` | *[Placeholder: Add screenshot of Inventory Table & Batch Modal]* |
-| **ML Forecasting** | `/app/forecasting` | *[Placeholder: Add screenshot of Forecast Charts & Shortage Table]* |
-| **Alerts & Email** | `/app/alerts` | *[Placeholder: Add screenshot of Alerts Feed & Brevo Email Modal]* |
+### 2. Clone Repository
+```bash
+git clone https://github.com/TaparePradnya/MedGrid.git
+cd MedGrid
+```
+
+### 3. Set Up Python ML Environment & Train Model
+```bash
+python3 -m venv .venv
+.venv/bin/pip install -r ml_service/requirements.txt
+.venv/bin/python ml_service/train_model.py
+```
+
+*(Optional: Regenerate `ml_service/backtest.json`)*
+```bash
+.venv/bin/python -m ml_service.backtest
+```
+
+### 4. Install Backend & Frontend Dependencies
+```bash
+npm install --prefix server
+npm ci --prefix frontend
+```
+
+### 5. Configure Environment Variables (Optional for Local Mode)
+> **Note:** No `.env.example` file is currently committed in the repository. If you omit these files, MedGrid runs in local seeded mode (`server/data/local_db.json`) with demo personas enabled.
+
+Create `server/.env`:
+```ini
+PORT=8000
+FRONTEND_ORIGIN=http://localhost:3000
+ML_SERVICE_URL=http://127.0.0.1:8001
+MEDGRID_DEMO=1
+
+# Supabase (leave blank for local JSON mode)
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=your-supabase-service-role-key
+
+# Brevo Transactional Email (optional)
+BREVO_API_KEY=your-brevo-api-key
+BREVO_SMTP_USER=your-smtp-user@smtp-brevo.com
+BREVO_SMTP_HOST=smtp-relay.brevo.com
+BREVO_SMTP_PORT=587
+BREVO_SENDER_EMAIL=verified-sender@yourdomain.com
+BREVO_SENDER_NAME=MedGrid Smart Inventory
+BREVO_ALERT_RECIPIENT=ops-team@yourdomain.com
+
+# Monitoring
+EXPIRY_WARNING_DAYS=30
+MONITOR_INTERVAL_MS=60000
+```
+
+Create `frontend/.env.local`:
+```ini
+NEXT_PUBLIC_API_URL=http://localhost:8000
+NEXT_PUBLIC_MEDGRID_DEMO=1
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your-supabase-anon-key
+```
+
+*(If using Supabase)* Run `supabase/schema.sql` then `supabase/forecast_access.sql` in the Supabase SQL Editor, and seed the database:
+```bash
+npm run seed --prefix server
+```
+
+### 6. Launch Application
+```bash
+./scripts/demo.sh
+```
+Open [http://localhost:3000/app](http://localhost:3000/app).
 
 ---
 
-## 11. API Documentation
+## 🐳 Docker Deployment
 
-### Express Backend API (`:8000` local / `:8100` Docker)
+Run the full 3-service stack (`ml_service`, `api`, `frontend`) with Docker Compose v2.20+:
 
-Authentication uses `Authorization: Bearer <token>` on `/api/*` routes (Supabase JWT in production, or `demo-network` / `demo-F001`–`demo-F005` when `MEDGRID_DEMO=1`). Requests without an `Authorization` header default to network-wide scope (`req.facility = null`) in the current middleware.
+```bash
+# Build and start all services with health checks
+docker compose up -d --build --wait --wait-timeout 180
+
+# Check running containers
+docker compose ps
+
+# Stop and remove containers
+docker compose down
+```
+
+Optional root `.env` overrides for Compose:
+```ini
+WEB_PORT=3100
+API_PORT=8100
+ML_PORT=8001
+MEDGRID_DEMO=1
+EXPIRY_WARNING_DAYS=30
+SUPABASE_URL=
+NEXT_PUBLIC_SUPABASE_ANON_KEY=
+```
+
+---
+
+## 📡 REST API Reference
+
+### Express Backend (`:8000` local / `:8100` Docker)
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| `GET` | `/health` | Returns API, database mode (`supabase-postgres` or `local-seeded-store`), ML service status, and Brevo configuration status. |
-| `GET` | `/api/me` | Returns `{ facility_id, network_admin }` for the current token. |
-| `GET` | `/api/dashboard` | Returns KPIs, `facilities`, `stockByMedicineChart`, `demandVsStockChart`, `recentAlerts`, `planning` series, and `quality` metadata. Optional `?facility_id=F001`. |
-| `GET` | `/api/inventory` | Paginated, searchable, and filterable batch inventory (`?search=&facility_id=&status=all\|low_stock\|expiring_soon\|healthy&limit=50&offset=0`). |
-| `POST` | `/api/inventory` | Creates a new inventory batch (and upserts medicine catalog if network admin), logs a `receipt` transaction, and runs the stock monitor. |
-| `PUT` | `/api/inventory/:id` | Updates batch quantity/expiry/lot (and medicine metadata if network admin), logs an `adjustment` transaction if quantity changed. |
+| `GET` | `/health` | Returns API, database mode (`supabase-postgres` or `local-seeded-store`), ML service status, and Brevo status. |
+| `GET` | `/api/me` | Returns `{ facility_id, network_admin }` for the authenticated token. |
+| `GET` | `/api/dashboard` | Returns KPIs, `facilities`, `stockByMedicineChart`, `demandVsStockChart`, `recentAlerts`, `planning`, and `quality`. |
+| `GET` | `/api/inventory` | Paginated, searchable, and filterable batches (`?search=&facility_id=&status=all\|low_stock\|expiring_soon\|healthy`). |
+| `POST` | `/api/inventory` | Creates a new inventory batch (and upserts medicine catalog if network admin), logs `receipt`, runs monitor. |
+| `PUT` | `/api/inventory/:id` | Updates batch fields (and catalog metadata if network admin), logs `adjustment`, runs monitor. |
 | `POST` | `/api/inventory/:id/adjust` | Adjusts batch stock (`{ "type": "receipt" \| "issue", "quantity": 10, "reason": "..." }`). |
-| `DELETE` | `/api/inventory/:id` | Deletes an inventory batch and re-runs the stock monitor. |
-| `GET` | `/api/forecasting` | Returns stored forecasts (`?facility_id=F001&medicine_id=M001&horizon=14`), current usable stock, shortage date, and recent transactions. |
-| `POST` | `/api/forecasting/run` | Runs live ML inference via `ml_service/predict`, replaces stored forecasts for the `(facility_id, medicine_id)` pair, and runs the stock monitor. |
-| `GET` | `/api/alerts` | Paginated alerts (`?status=all\|open\|acknowledged\|resolved&alert_type=all\|low_stock\|predicted_shortage\|expiring_soon&limit=50&offset=0`). |
-| `POST` | `/api/alerts/:id/acknowledge` | Marks an alert as `acknowledged` with timestamp. |
+| `DELETE` | `/api/inventory/:id` | Deletes a batch and re-runs the stock monitor. |
+| `GET` | `/api/forecasting` | Returns stored forecasts (`?facility_id=F001&medicine_id=M001&horizon=14`), usable stock, and recent transactions. |
+| `POST` | `/api/forecasting/run` | Runs live ML inference via `ml_service/predict`, replaces stored forecasts for the pair, and runs monitor. |
+| `GET` | `/api/alerts` | Paginated alerts (`?status=all\|open\|acknowledged\|resolved&alert_type=all\|low_stock\|predicted_shortage\|expiring_soon`). |
+| `POST` | `/api/alerts/:id/acknowledge` | Marks an alert as `acknowledged`. |
 | `POST` | `/api/alerts/check` | Manually triggers `runStockMonitor()`. |
-| `POST` | `/api/alerts/:id/send-email` | Sends a Brevo email for a specific alert (rate-limited to 15 requests/minute per IP). |
-| `POST` | `/api/email/send` | Sends a custom network summary email via Brevo (network admin only, rate-limited to 15 requests/minute per IP). |
-
-#### Example: Run Live ML Forecast
-```http
-POST /api/forecasting/run
-Content-Type: application/json
-Authorization: Bearer demo-F001
-
-{
-  "facility_id": "F001",
-  "medicine_id": "M001",
-  "horizon": 14
-}
-```
+| `POST` | `/api/alerts/:id/send-email` | Sends a Brevo email for a specific alert (rate-limited to 15 req/min per IP). |
+| `POST` | `/api/email/send` | Sends a custom network summary email via Brevo (network admin only, rate-limited to 15 req/min per IP). |
 
 ### Python ML Inference Service (`:8001`)
 
 | Method | Endpoint | Description |
 | :--- | :--- | :--- |
 | `GET` | `/health` | Returns `{ status, model_loaded, model_version, trained_through }`. |
-| `POST` | `/predict` | Single-series recursive demand forecast (`horizon` 1–90 days). |
-| `POST` | `/predict-batch` | Vectorized batch recursive forecast across multiple `(facility_id, medicine_id)` items. |
+| `POST` | `/predict` | Single-series recursive demand forecast (`horizon`: `1`–`90` days). |
+| `POST` | `/predict-batch` | Vectorized NumPy batch forecast across multiple `(facility_id, medicine_id)` items. |
 
-#### Example: `/predict` Request & Response
-```json
-// Request
-{
-  "facility_id": "F001",
-  "medicine_id": "M001",
-  "horizon": 7,
-  "current_stock": 120,
-  "history": [
-    { "date": "2026-12-05", "requested_qty": 18, "closing_stock": 138 },
-    { "date": "2026-12-06", "requested_qty": 20, "closing_stock": 120 }
-  ]
-}
-```
-```json
-// Response (abbreviated)
-{
-  "facility_id": "F001",
-  "medicine_id": "M001",
-  "as_of_date": "2026-12-06",
-  "model_version": "lightgbm-colab-v2",
-  "first_shortage_on": null,
-  "total_predicted_demand": 134.5,
-  "predictions": [
-    {
-      "forecast_date": "2026-12-07",
-      "predicted_demand": 19.2,
-      "projected_stock": 100.8,
-      "projected_unmet_demand": 0.0,
-      "stockout_predicted": false
-    }
-  ]
-}
+---
+
+## 🧪 Automated Testing Suite
+
+Backend unit tests use Node's built-in test runner (`node:test`):
+
+```bash
+node --test server/src/access.test.js server/src/stock.test.js
 ```
 
----
-
-## 12. Model Details
-
-### Model & Artifact
-- **Algorithm:** LightGBM Regressor (`lightgbm.LGBMRegressor`, `lightgbm==4.6.0`).
-- **Saved Artifact:** `ml_service/demand_model.pkl` (`model_version: "lightgbm-colab-v2"`).
-- **Hyperparameters (`ml_service/train_model.py`):** `n_estimators=150`, `learning_rate=0.04`, `num_leaves=23`, `min_child_samples=25`, `reg_alpha=0.1`, `reg_lambda=1.0`, `subsample=0.85`, `subsample_freq=1`, `colsample_bytree=0.85`, `random_state=42`.
-
-### Dataset & Features
-- **Dataset:** `consumption.csv` (`36,500` records across `5` facilities `F001`–`F005` and `20` medicines `M001`–`M020`, spanning through `2026-12-06`).
-- **Features (12):**
-  - Categorical: `facility_id`, `medicine_id`
-  - Calendar: `weekday`, `is_weekend`, `month`
-  - Lag & Rolling Statistics (computed over `requested_qty`): `lag_1`, `lag_7`, `lag_14`, `mean_7`, `mean_28`, `std_7`, `trend_ratio` (`mean_7 / (mean_28 + 1.0)`)
-
-### Training & Evaluation Metrics
-- **Holdout Validation (`ml_service/metrics.json`):** Trained on data up to `max(date) - 28 days` and evaluated on the final 28 days, then refit on all 36,500 rows:
-  - **Holdout MAE:** `3.1513` (`lightgbm-colab-v2`, trained through `2026-12-06`).
-- **Recursive Multi-Horizon Backtest (`ml_service/backtest.py` & `ml_service/backtest.json`):** Evaluated at 4 weekly origins (`2026-10-16`, `2026-10-23`, `2026-10-30`, `2026-11-06`) against a 7-day moving-average baseline:
-
-| Horizon | LightGBM MAE | 7-Day Baseline MAE | Observations | Missed Shortages (Actual, No Receipts) |
-| :--- | :---: | :---: | :---: | :---: |
-| **7 days** | `3.124` | `3.288` | 2,800 | `0 / 320` |
-| **14 days** | `3.125` | `3.283` | 5,600 | `0 / 320` |
-| **30 days** | `3.168` | `3.288` | 12,000 | `0 / 320` |
-
-### Prediction Workflow
-1. `_prepare_series()` aggregates same-day transactions, zero-fills missing calendar days, and left-pads series shorter than 28 days with their mean.
-2. For each forecast step `h = 1..horizon`, features are computed from the growing series, `demand = max(0, booster.predict(...))` is appended recursively, and `projected_stock` / `projected_unmet_demand` / `stockout_predicted` are updated.
-3. For unseen `(facility_id, medicine_id)` pairs or if `demand_model.pkl` is absent, inference falls back to `moving-avg-fallback`: `0.6 * mean_7 + 0.4 * mean_28`.
+Latest observed output (`5` tests across `server/src/access.test.js` and `server/src/stock.test.js`):
+- **4 passing:** `hosted verification uses protected claims`, `combine lots and exclude stock after its expiry day`, `excludes expired lots from usableUnits`, `aggregates usable units per facility and medicine`.
+- **1 failing:** `anonymous, disabled demo and foreign facilities are denied` (`server/src/access.test.js:13` expects HTTP `401` for anonymous requests, whereas `server/src/access.js` currently calls `next()` with `req.facility = null` when no `Authorization` header is present).
 
 ---
 
-## 13. Limitations & Future Enhancements
+## ⚠️ Known Limitations & Roadmap
 
-### Current Limitations
-- **Unwired Planning Widget:** `frontend/app/planning.tsx` implements a client-side reorder and delivery-delay simulator (`Planning`), and `/api/dashboard` returns `planning` and `quality` payloads, but `Planning` is not yet rendered in `frontend/app/workspace.tsx`.
-- **Stale Documentation:** `docs/docker.md` describes an earlier Python-only backend/worker architecture rather than the current Node.js + Express + FastAPI Compose setup in `compose.yaml`.
-- **Missing Templates & License:** No `LICENSE` file or `.env.example` files are currently present in the repository.
-- **Cold-Start Fallback:** New facilities or medicine codes outside the trained `categories` dictionary fall back to a weighted moving average until `train_model.py` is re-run.
-- **Local Mode Polling:** When Supabase is not configured, the frontend polls `/api/alerts` every 15 seconds instead of receiving WebSocket push updates.
-
-### Future Enhancements
-- Wire the `Planning` reorder/delivery scenario component and `backtest.json` quality indicators into the `/app/forecasting` or `/app` UI.
-- Add `.env.example` templates and a `LICENSE` file, and update `docs/docker.md` to match `compose.yaml`.
-- Add automated CI/CD checks covering backend tests (`node --test`), ML backtesting, and Next.js production builds.
-- Support automated periodic model retraining as new `transactions` accumulate in Supabase.
+- **Unwired Planning Component:** `frontend/app/planning.tsx` implements a client-side reorder and delivery-delay simulator (`Planning`), and `/api/dashboard` returns `planning` and `quality` payloads, but `Planning` is not yet rendered in `frontend/app/workspace.tsx`.
+- **Stale Docker Doc:** `docs/docker.md` describes an earlier Python-only backend/worker architecture rather than the current Node.js + Express + FastAPI Compose setup in `compose.yaml`.
+- **Anonymous API Access:** `server/src/access.js` allows unauthenticated `/api/*` requests when no `Authorization` header is sent (causing the failing assertion in `access.test.js`).
+- **Missing Templates & License:** No `.env.example` or `LICENSE` files are currently committed in the repository.
 
 ---
 
-## 14. Contributing Guidelines
+## 📄 License
 
-Contributions are welcome. To contribute:
+No `LICENSE` file is currently present in this repository (license terms are unspecified).
 
-1. Fork the repository and create a feature branch (`git checkout -b feature/your-feature`).
-2. Keep changes focused and verify them locally:
-   - **Backend tests:** `node --test server/src/access.test.js server/src/stock.test.js`
-   - **Frontend build:** `npm run build --prefix frontend`
-   - **ML backtest (if modifying `ml_service/`):** `.venv/bin/python -m ml_service.backtest`
-3. Open a pull request describing the motivation, changes, and verification steps.
-
----
-
-## 15. License & Contact
-
-- **License:** No `LICENSE` file is currently present in this repository (license terms are unspecified).
 - **Repository:** [https://github.com/TaparePradnya/MedGrid](https://github.com/TaparePradnya/MedGrid)
