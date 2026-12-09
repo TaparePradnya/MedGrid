@@ -12,21 +12,21 @@
 
 ---
 
-## 🌐 Application Views & Local Endpoints
+## 🌐 Application Views & Live Endpoints
 
-> **Deployment Note:** No public hosted deployment URL is currently configured in this repository. Screenshots are not yet included. Below are the local development and Docker Compose endpoints.
+> **Live Deployment (Render):** MedGrid is deployed on Render (`medgrid-frontend`, `medgrid-api`, `medgrid-ml`). On Render's free tier, services spin down after 15 minutes of inactivity and may take ~50s on the first wake-up request.
 
-| Portal / Service | Local (`demo.sh`) | Docker Compose | Description |
-| :--- | :--- | :--- | :--- |
-| **Landing Page** | [http://localhost:3000](http://localhost:3000) | [http://localhost:3100](http://localhost:3100) | Network overview (`F001`–`F005`) and workflow introduction |
-| **Login & Demo Access** | [http://localhost:3000/login](http://localhost:3000/login) | [http://localhost:3100/login](http://localhost:3100/login) | One-click **Sign in Demo** (Network Admin or `F001`–`F005`) & Supabase Auth |
-| **Operations Dashboard** | [http://localhost:3000/app](http://localhost:3000/app) | [http://localhost:3100/app](http://localhost:3100/app) | Live KPIs, Bento Grid charts, watchlist, alerts & top transfer proposals |
-| **Inventory Control** | [http://localhost:3000/app/inventory](http://localhost:3000/app/inventory) | [http://localhost:3100/app/inventory](http://localhost:3100/app/inventory) | Batch/lot CRUD, `+ Stock` / `- Issue` adjustments, search & filters |
-| **ML Forecasting & Planning** | [http://localhost:3000/app/forecasting](http://localhost:3000/app/forecasting) | [http://localhost:3100/app/forecasting](http://localhost:3100/app/forecasting) | 7/14/30-day LightGBM forecasts, backtest MAE & lead-time reorder simulator |
-| **Smart Redistribution** | [http://localhost:3000/app/redistribution](http://localhost:3000/app/redistribution) | [http://localhost:3100/app/redistribution](http://localhost:3100/app/redistribution) | Inter-facility surplus/expiry transfer proposals & AI decision insights |
-| **Alerts & Email Console** | [http://localhost:3000/app/alerts](http://localhost:3000/app/alerts) | [http://localhost:3100/app/alerts](http://localhost:3100/app/alerts) | Low-stock, expiry, and ML shortage alerts with one-click **Trigger Live Delivery** & Brevo email modal |
-| **Express API Health** | [http://localhost:8000/health](http://localhost:8000/health) | [http://localhost:8100/health](http://localhost:8100/health) | Reports API, database mode, ML service, and Brevo status |
-| **Python ML Service** | [http://localhost:8001/health](http://localhost:8001/health) | [http://localhost:8001/health](http://localhost:8001/health) | FastAPI health check (`model_loaded`, `model_version`, `trained_through`) |
+| Portal / Service | Live (Render) | Local (`demo.sh`) | Docker Compose | Description |
+| :--- | :--- | :--- | :--- | :--- |
+| **Landing Page** | [https://medgrid-frontend.onrender.com](https://medgrid-frontend.onrender.com) | [http://localhost:3000](http://localhost:3000) | [http://localhost:3100](http://localhost:3100) | Network overview (`F001`–`F005`) and workflow introduction |
+| **Login & Demo Access** | [https://medgrid-frontend.onrender.com/login](https://medgrid-frontend.onrender.com/login) | [http://localhost:3000/login](http://localhost:3000/login) | [http://localhost:3100/login](http://localhost:3100/login) | One-click **Sign in Demo** (Network Admin or `F001`–`F005`) & Supabase Auth |
+| **Operations Dashboard** | [https://medgrid-frontend.onrender.com/app](https://medgrid-frontend.onrender.com/app) | [http://localhost:3000/app](http://localhost:3000/app) | [http://localhost:3100/app](http://localhost:3100/app) | Live KPIs, Bento Grid charts, watchlist, alerts & top transfer proposals |
+| **Inventory Control** | [https://medgrid-frontend.onrender.com/app/inventory](https://medgrid-frontend.onrender.com/app/inventory) | [http://localhost:3000/app/inventory](http://localhost:3000/app/inventory) | [http://localhost:3100/app/inventory](http://localhost:3100/app/inventory) | Batch/lot CRUD, `+ Stock` / `- Issue` adjustments, search & filters |
+| **ML Forecasting & Planning** | [https://medgrid-frontend.onrender.com/app/forecasting](https://medgrid-frontend.onrender.com/app/forecasting) | [http://localhost:3000/app/forecasting](http://localhost:3000/app/forecasting) | [http://localhost:3100/app/forecasting](http://localhost:3100/app/forecasting) | 7/14/30-day LightGBM forecasts, backtest MAE & lead-time reorder simulator |
+| **Smart Redistribution** | [https://medgrid-frontend.onrender.com/app/redistribution](https://medgrid-frontend.onrender.com/app/redistribution) | [http://localhost:3000/app/redistribution](http://localhost:3000/app/redistribution) | [http://localhost:3100/app/redistribution](http://localhost:3100/app/redistribution) | Inter-facility surplus/expiry transfer proposals & AI decision insights |
+| **Alerts & Email Console** | [https://medgrid-frontend.onrender.com/app/alerts](https://medgrid-frontend.onrender.com/app/alerts) | [http://localhost:3000/app/alerts](http://localhost:3000/app/alerts) | [http://localhost:3100/app/alerts](http://localhost:3100/app/alerts) | Low-stock, expiry, and ML shortage alerts with one-click **Trigger Live Delivery** & Brevo email modal |
+| **Express API Health** | [https://medgrid-api-9uif.onrender.com/health](https://medgrid-api-9uif.onrender.com/health) | [http://localhost:8000/health](http://localhost:8000/health) | [http://localhost:8100/health](http://localhost:8100/health) | Reports API, database mode, ML service, and Brevo status |
+| **Python ML Service** | [https://medgrid-ml.onrender.com/health](https://medgrid-ml.onrender.com/health) | [http://localhost:8001/health](http://localhost:8001/health) | [http://localhost:8001/health](http://localhost:8001/health) | FastAPI health check (`model_loaded`, `model_version`, `trained_through`) |
 
 ---
 
@@ -181,6 +181,7 @@ Authorization: Bearer <token>
 ```text
 MedGrid/
 ├── compose.yaml                     # Multi-container Compose stack (ml_service, api, frontend)
+├── render.yaml                      # Render Blueprint (medgrid-ml, medgrid-api, medgrid-frontend)
 ├── consumption.csv                  # Historical daily consumption dataset (36,500 rows)
 ├── predictions.csv                  # Pre-computed forecast seed data (1,400 rows)
 ├── MedGrid_simulation.ipynb         # Simulation & exploration notebook
@@ -208,6 +209,7 @@ MedGrid/
 │       ├── planning.tsx             # Reorder & delivery lead-time simulator component
 │       ├── redistribution.tsx       # Smart redistribution proposals & AI decision insights
 │       ├── workspace.tsx            # 5-view workspace shell & state management
+│       ├── backend/[...path]/route.ts # Runtime Next.js API proxy (used on Render)
 │       └── app/[[...feature]]/
 │           └── page.tsx             # Dynamic route handler (/app, /inventory, /forecasting, /redistribution, /alerts)
 ├── server/
@@ -350,6 +352,13 @@ EXPIRY_WARNING_DAYS=30
 SUPABASE_URL=
 NEXT_PUBLIC_SUPABASE_ANON_KEY=
 ```
+
+### Render Cloud Deployment (`render.yaml`)
+
+Deploy all three Docker services (`medgrid-ml`, `medgrid-api`, `medgrid-frontend`) using the included [render.yaml](render.yaml) Blueprint:
+- **`medgrid-ml`**: Binds `${PORT:-8001}` dynamically and protects `/predict` & `/predict-batch` with an auto-generated `ML_SERVICE_SECRET` (`x-ml-secret` header).
+- **`medgrid-api`**: Resolves `ML_SERVICE_URL`, allows `https://medgrid-frontend-*.onrender.com` via CORS when `RENDER` is set, and runs in local seeded mode unless `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` are provided.
+- **`medgrid-frontend`**: Proxies `/backend/*` through `frontend/app/backend/[...path]/route.ts` using runtime `API_URL` / `NEXT_PUBLIC_API_URL`, avoiding Docker build-arg coupling.
 
 ---
 
