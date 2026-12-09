@@ -9,7 +9,7 @@ export const supabaseClient: SupabaseClient | null =
 
 export const auth = supabaseClient ? supabaseClient.auth : null
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8000'
+const BAKED_API_URL = process.env.NEXT_PUBLIC_API_URL || ''
 const PERSONA_KEY = 'medgrid-persona'
 
 export const DEMO_PERSONAS = [
@@ -96,7 +96,12 @@ export async function api<T = any>(
   if (options?.body !== undefined) {
     headers['Content-Type'] = 'application/json'
   }
-  const res = await fetch(`${API_BASE}/api/${path}`, {
+  const targetUrl = BAKED_API_URL
+    ? `${BAKED_API_URL}/api/${path}`
+    : typeof window !== 'undefined' && window.location.hostname !== 'localhost' && window.location.hostname !== '127.0.0.1'
+      ? `/backend/${path}`
+      : `http://localhost:8000/api/${path}`
+  const res = await fetch(targetUrl, {
     method,
     cache: 'no-store',
     headers,
