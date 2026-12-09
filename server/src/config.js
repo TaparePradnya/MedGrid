@@ -9,7 +9,9 @@ dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 function normalizeUrl(value, fallback) {
   const raw = (value || fallback).trim();
   if (raw === '*' || /^https?:\/\//i.test(raw)) return raw;
-  return `https://${raw}`;
+  const hostOnly = raw.split('/')[0].split(':')[0];
+  const scheme = hostOnly.includes('.') ? 'https://' : 'http://';
+  return `${scheme}${raw}`;
 }
 
 export const config = {

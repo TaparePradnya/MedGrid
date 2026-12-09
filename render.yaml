@@ -28,7 +28,7 @@ services:
         fromService:
           type: web
           name: medgrid-ml
-          property: host
+          property: hostport
       - key: ML_SERVICE_SECRET
         fromService:
           type: web

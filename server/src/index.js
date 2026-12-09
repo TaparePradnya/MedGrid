@@ -46,16 +46,23 @@ function buildPlanningAndQuality(inventory, forecasts, medMap) {
 }
 
 export const app = express();
+const allowedOrigins = [
+  ...config.frontendOrigin.split(',').map((s) => s.trim()).filter(Boolean),
+  'http://localhost:3000',
+  'http://127.0.0.1:3000',
+  'http://localhost:3100',
+  'http://127.0.0.1:3100',
+];
 app.use(cors({
   origin: config.frontendOrigin === '*'
     ? true
-    : [
-        config.frontendOrigin,
-        'http://localhost:3000',
-        'http://127.0.0.1:3000',
-        'http://localhost:3100',
-        'http://127.0.0.1:3100',
-      ],
+    : (origin, callback) => {
+        if (!origin || allowedOrigins.includes(origin)) return callback(null, true);
+        if (process.env.RENDER && /^https:\/\/medgrid-frontend(?:-[a-z0-9]+)?\.onrender\.com$/i.test(origin)) {
+          return callback(null, true);
+        }
+        return callback(null, false);
+      },
 }));
 app.use((_req, res, next) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
