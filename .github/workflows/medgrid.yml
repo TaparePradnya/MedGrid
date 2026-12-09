@@ -1,0 +1,53 @@
+name: MedGrid
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: npm ci --prefix server && npm ci --prefix frontend
+      - run: npm run lint --prefix frontend && npm test --prefix server
+      - run: pip install -r ml_service/requirements.txt httpx && python -m unittest ml_service.test_app
+      - run: npm run build --prefix frontend -- --webpack
+  images:
+    needs: verify
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        service: [frontend, api, ml_service]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish release image
+        env:
+          SERVICE: ${{ matrix.service }}
+          SUPABASE_URL: ${{ vars.SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ vars.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
+          PUBLIC_API_URL: ${{ vars.PUBLIC_API_URL }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/$SERVICE:$GITHUB_REF_NAME"
+          if [[ "$SERVICE" == frontend ]]; then
+            docker build frontend --build-arg NEXT_PUBLIC_MEDGRID_DEMO=0 --build-arg NEXT_PUBLIC_API_URL="${PUBLIC_API_URL:?Configure PUBLIC_API_URL}" --build-arg NEXT_PUBLIC_SUPABASE_URL="$SUPABASE_URL" --build-arg NEXT_PUBLIC_SUPABASE_ANON_KEY="$NEXT_PUBLIC_SUPABASE_ANON_KEY" -t "$image"
+          else
+            docker compose build "$SERVICE"
+            docker tag "medgrid-$SERVICE" "$image"
+          fi
+          docker push "$image"

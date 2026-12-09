@@ -54,26 +54,29 @@ export async function runStockMonitor() {
       .toISOString()
       .slice(0, 10);
 
+    const alertPromises = [];
+
     for (const item of inventory) {
       // 2. Check upcoming expiry dates
       if (Number(item.quantity) > 0 && item.expiry_date && item.expiry_date <= expiryCutoff) {
         const med = medMap.get(item.medicine_id);
         const dedupeKey = `expiring_soon:${item.facility_id}:${item.medicine_id}:${item.lot_number}`;
         const isExpired = item.expiry_date < today.toISOString().slice(0, 10);
-        const alert = await triggerAlert({
-          facility_id: item.facility_id,
-          medicine_id: item.medicine_id,
-          alert_type: 'expiring_soon',
-          severity: isExpired ? 'critical' : 'warning',
-          title: isExpired
-            ? `Expired Batch: ${med?.name || item.medicine_id}`
-            : `Expiring Soon: ${med?.name || item.medicine_id}`,
-          message: `Lot ${item.lot_number} at ${item.facility_id} (${item.quantity} units) ${
-            isExpired ? 'expired on' : 'expires on'
-          } ${item.expiry_date}.`,
-          dedupe_key: dedupeKey,
-        });
-        if (alert) createdAlerts.push(alert);
+        alertPromises.push(
+          triggerAlert({
+            facility_id: item.facility_id,
+            medicine_id: item.medicine_id,
+            alert_type: 'expiring_soon',
+            severity: isExpired ? 'critical' : 'warning',
+            title: isExpired
+              ? `Expired Batch: ${med?.name || item.medicine_id}`
+              : `Expiring Soon: ${med?.name || item.medicine_id}`,
+            message: `Lot ${item.lot_number} at ${item.facility_id} (${item.quantity} units) ${
+              isExpired ? 'expired on' : 'expires on'
+            } ${item.expiry_date}.`,
+            dedupe_key: dedupeKey,
+          })
+        );
       }
     }
 
@@ -86,16 +89,17 @@ export async function runStockMonitor() {
 
       if (totalStock < minLimit) {
         const deficit = minLimit - totalStock;
-        const alert = await triggerAlert({
-          facility_id: facilityId,
-          medicine_id: medicineId,
-          alert_type: 'low_stock',
-          severity: totalStock <= Math.max(5, Math.floor(minLimit * 0.35)) ? 'critical' : 'warning',
-          title: `${med?.name || medicineId} stock is ${totalStock === 0 ? 'depleted' : 'critically low'}!`,
-          message: `Only ${totalStock} units remaining at ${facilityId}. Minimum required stock is ${minLimit} units. (${deficit} units below limit)`,
-          dedupe_key: dedupeKey,
-        });
-        if (alert) createdAlerts.push(alert);
+        alertPromises.push(
+          triggerAlert({
+            facility_id: facilityId,
+            medicine_id: medicineId,
+            alert_type: 'low_stock',
+            severity: totalStock <= Math.max(5, Math.floor(minLimit * 0.35)) ? 'critical' : 'warning',
+            title: `${med?.name || medicineId} stock is ${totalStock === 0 ? 'depleted' : 'critically low'}!`,
+            message: `Only ${totalStock} units remaining at ${facilityId}. Minimum required stock is ${minLimit} units. (${deficit} units below limit)`,
+            dedupe_key: dedupeKey,
+          })
+        );
       } else {
         healthyKeys.push(dedupeKey);
       }
@@ -130,17 +134,23 @@ export async function runStockMonitor() {
       const [facilityId, medicineId] = key.split('::');
       const med = medMap.get(medicineId);
       const dedupeKey = `predicted_shortage:${facilityId}:${medicineId}`;
-      const alert = await triggerAlert({
-        facility_id: facilityId,
-        medicine_id: medicineId,
-        alert_type: 'predicted_shortage',
-        severity: 'critical',
-        title: `Predicted Shortage: ${med?.name || medicineId}`,
-        message: `ML model (${f.model_version}) predicts stockout at ${facilityId} starting ${f.forecast_date} (projected unmet demand: ${Math.round(
-          f.projected_unmet_demand
-        )} units).`,
-        dedupe_key: dedupeKey,
-      });
+      alertPromises.push(
+        triggerAlert({
+          facility_id: facilityId,
+          medicine_id: medicineId,
+          alert_type: 'predicted_shortage',
+          severity: 'critical',
+          title: `Predicted Shortage: ${med?.name || medicineId}`,
+          message: `ML model (${f.model_version}) predicts stockout at ${facilityId} starting ${f.forecast_date} (projected unmet demand: ${Math.round(
+            f.projected_unmet_demand
+          )} units).`,
+          dedupe_key: dedupeKey,
+        })
+      );
+    }
+
+    const settledAlerts = await Promise.all(alertPromises);
+    for (const alert of settledAlerts) {
       if (alert) createdAlerts.push(alert);
     }
 

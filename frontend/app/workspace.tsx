@@ -1,9 +1,12 @@
 'use client'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import Link from 'next/link'
-import {Planning} from './planning'
-import { api, supabaseClient } from './client'
+import { useRouter } from 'next/navigation'
+import { Planning } from './planning'
+import { api, ApiError, clearSession, getActiveSessionInfo, supabaseClient } from './client'
 import { StockBarChart, DemandLineChart, ForecastDonutChart } from './charts'
+import { AdjustStockModal, ConfirmModal, EmailModal, InventoryModal } from './modals'
+import { RedistributionView } from './redistribution'
 
 type Row = Record<string, any>
 
@@ -11,6 +14,7 @@ const PAGES = [
   { key: 'dashboard', label: 'Dashboard', href: '/app' },
   { key: 'inventory', label: 'Inventory', href: '/app/inventory' },
   { key: 'forecasting', label: 'Forecasting', href: '/app/forecasting' },
+  { key: 'redistribution', label: 'Redistribution', href: '/app/redistribution' },
   { key: 'alerts', label: 'Alerts', href: '/app/alerts' },
 ]
 
@@ -24,11 +28,11 @@ function NavIcon({ k }: { k: string }) {
     strokeWidth: 2,
     strokeLinecap: 'round' as const,
     strokeLinejoin: 'round' as const,
-    'aria-hidden': true,
+
   }
   if (k === 'dashboard')
     return (
-      <svg {...p}>
+      <svg {...p} aria-hidden="true">
         <rect x="3" y="3" width="7" height="7" rx="1.5" />
         <rect x="14" y="3" width="7" height="7" rx="1.5" />
         <rect x="3" y="14" width="7" height="7" rx="1.5" />
@@ -37,20 +41,27 @@ function NavIcon({ k }: { k: string }) {
     )
   if (k === 'inventory')
     return (
-      <svg {...p}>
+      <svg {...p} aria-hidden="true">
         <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" />
         <path d="m3.3 7 8.7 5 8.7-5M12 22V12" />
       </svg>
     )
   if (k === 'forecasting')
     return (
-      <svg {...p}>
+      <svg {...p} aria-hidden="true">
         <path d="M3 17l6-6 4 4 8-8" />
         <path d="M17 7h4v4" />
       </svg>
     )
+  if (k === 'redistribution')
+    return (
+      <svg {...p} aria-hidden="true">
+        <path d="M7 16V4m0 0L3 8m4-4 4 4" />
+        <path d="M17 8v12m0 0 4-4m-4 4-4-4" />
+      </svg>
+    )
   return (
-    <svg {...p}>
+    <svg {...p} aria-hidden="true">
       <path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9" />
       <path d="M10.3 21a2 2 0 0 0 3.4 0" />
     </svg>
@@ -58,6 +69,9 @@ function NavIcon({ k }: { k: string }) {
 }
 
 export default function Workspace({ feature }: { feature: string }) {
+  const router = useRouter()
+  const [authReady, setAuthReady] = useState(false)
+  const [sessionLabel, setSessionLabel] = useState('')
   const [navOpen, setNavOpen] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -87,10 +101,24 @@ export default function Workspace({ feature }: { feature: string }) {
     expiry_date: new Date(Date.now() + 180 * 86400000).toISOString().slice(0, 10),
   })
 
+  const [adjustTarget, setAdjustTarget] = useState<{ item: Row; type: 'receipt' | 'issue' } | null>(null)
+  const [adjustQty, setAdjustQty] = useState(10)
+  const [adjustReason, setAdjustReason] = useState('')
+  const [confirmState, setConfirmState] = useState<{
+    title: string
+    message: string
+    confirmLabel: string
+    danger?: boolean
+    action: () => Promise<void>
+  } | null>(null)
+
   const [forecastFacility, setForecastFacility] = useState('F001')
   const [forecastMedicine, setForecastMedicine] = useState('M001')
   const [horizon, setHorizon] = useState(14)
   const [forecastData, setForecastData] = useState<Row | null>(null)
+
+  const [transitDays, setTransitDays] = useState(1)
+  const [redistData, setRedistData] = useState<Row | null>(null)
 
   const [alertsData, setAlertsData] = useState<{ items: Row[]; openCount: number; totalCount?: number } | null>(null)
   const [alertStatusFilter, setAlertStatusFilter] = useState('all')
@@ -100,21 +128,43 @@ export default function Workspace({ feature }: { feature: string }) {
   const [emailTargetAlert, setEmailTargetAlert] = useState<Row | null>(null)
   const [emailForm, setEmailForm] = useState({ recipient: '', subject: '', message: '' })
 
+  useEffect(() => {
+    let active = true
+    void getActiveSessionInfo().then((info) => {
+      if (!active) return
+      if (!info.authenticated) {
+        router.replace('/login')
+        return
+      }
+      setSessionLabel(
+        info.mode === 'demo'
+          ? info.persona === 'network'
+            ? 'Demo · Network Admin'
+            : `Demo · ${info.persona}`
+          : info.email || (info.persona === 'network' ? 'Network Admin' : `Facility ${info.persona}`)
+      )
+      setAuthReady(true)
+    })
+    return () => {
+      active = false
+    }
+  }, [router])
+
   const pushToasts = useCallback((alerts: Row[]) => {
     if (!alerts?.length) return
     const fresh = alerts.filter((a) => !seenAlertIds.current.has(a.id))
     if (!fresh.length) return
-    fresh.forEach((a) => seenAlertIds.current.add(a.id))
+    fresh.forEach((a) => { seenAlertIds.current.add(a.id) })
     setToasts((prev) => [...fresh, ...prev].slice(0, 3))
   }, [])
 
   const loadAlertsBadge = useCallback(async () => {
+    if (!authReady) return
     try {
       const res = await api<{ items: Row[]; openCount: number }>('alerts?status=open')
       setOpenAlertCount(res.openCount || 0)
       if (seenAlertIds.current.size === 0) {
-        // Show the top open critical/warning alert once on initial entry if any exist
-        res.items.forEach((a) => seenAlertIds.current.add(a.id))
+        res.items.forEach((a) => { seenAlertIds.current.add(a.id) })
         if (res.items.length > 0) {
           setToasts([res.items[0]])
         }
@@ -124,9 +174,10 @@ export default function Workspace({ feature }: { feature: string }) {
     } catch {
       // Ignore poll error
     }
-  }, [pushToasts])
+  }, [authReady, pushToasts])
 
   const loadPage = useCallback(async () => {
+    if (!authReady) return
     setError('')
     try {
       if (feature === 'dashboard') {
@@ -152,6 +203,9 @@ export default function Workspace({ feature }: { feature: string }) {
         const res = await api(`forecasting?${q}`)
         if (res.facility_id && res.facility_id !== forecastFacility) setForecastFacility(res.facility_id)
         setForecastData(res)
+      } else if (feature === 'redistribution') {
+        const res = await api(`redistribution?transit_days=${encodeURIComponent(String(transitDays))}`)
+        setRedistData(res)
       } else if (feature === 'alerts') {
         const q = new URLSearchParams({
           status: alertStatusFilter,
@@ -163,26 +217,50 @@ export default function Workspace({ feature }: { feature: string }) {
         setAlertsData(res)
         setOpenAlertCount(res.openCount || 0)
       }
-    } catch (err: any) {
-      setError(err.message || 'Failed to load data')
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        await clearSession()
+        router.replace('/login')
+        return
+      }
+      setError(err instanceof Error ? err.message : 'Failed to load data')
     } finally {
       setLoading(false)
     }
-  }, [feature, facility, search, statusFilter, invOffset, forecastFacility, forecastMedicine, horizon, alertStatusFilter, alertTypeFilter, alertOffset])
+  }, [
+    authReady,
+    feature,
+    facility,
+    search,
+    statusFilter,
+    invOffset,
+    forecastFacility,
+    forecastMedicine,
+    horizon,
+    transitDays,
+    alertStatusFilter,
+    alertTypeFilter,
+    alertOffset,
+    router,
+  ])
 
   useEffect(() => {
+    if (!authReady) return
     setLoading(true)
     void loadPage()
     void loadAlertsBadge()
-  }, [loadPage, loadAlertsBadge])
+  }, [authReady, loadPage, loadAlertsBadge])
 
-  // Continuous background refresh + Supabase Realtime
   useEffect(() => {
+    if (!authReady) return
     if (supabaseClient) {
       let refreshTimer: ReturnType<typeof setTimeout> | undefined
       const refresh = () => {
         if (refreshTimer) return
-        refreshTimer=setTimeout(()=>{refreshTimer=undefined;void loadPage()},500)
+        refreshTimer = setTimeout(() => {
+          refreshTimer = undefined
+          void loadPage()
+        }, 500)
       }
       const channel = supabaseClient
         .channel('medgrid-realtime')
@@ -208,19 +286,26 @@ export default function Workspace({ feature }: { feature: string }) {
       void loadAlertsBadge()
     }, 15000)
     return () => clearInterval(timer)
-  }, [loadPage, loadAlertsBadge, pushToasts])
+  }, [authReady, loadPage, loadAlertsBadge, pushToasts])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setNavOpen(false)
         setModalMode(null)
+        setAdjustTarget(null)
+        setConfirmState(null)
         setEmailModalOpen(false)
       }
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [])
+
+  async function handleSignOut() {
+    await clearSession()
+    router.push('/login')
+  }
 
   function openAddModal() {
     setEditingItem(null)
@@ -268,44 +353,91 @@ export default function Workspace({ feature }: { feature: string }) {
       if (res.newAlerts?.length) pushToasts(res.newAlerts)
       setModalMode(null)
       await Promise.all([loadPage(), loadAlertsBadge()])
-    } catch (err: any) {
-      setError(err.message)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
   }
 
-  async function handleAdjustStock(item: Row, type: 'receipt' | 'issue') {
-    const qtyStr = prompt(
-      `${type === 'receipt' ? 'Add stock' : 'Issue/dispense stock'} for ${item.medicine_name} (${item.lot_number}):`,
-      '10'
-    )
-    if (!qtyStr) return
-    const qty = Number(qtyStr)
-    if (!Number.isFinite(qty) || qty <= 0) return
+  function openAdjustModal(item: Row, type: 'receipt' | 'issue') {
+    setAdjustTarget({ item, type })
+    setAdjustQty(10)
+    setAdjustReason(type === 'receipt' ? 'Supplier replenishment' : 'Ward dispensation')
+  }
+
+  async function handleAdjustSubmit(e: React.FormEvent) {
+    e.preventDefault()
+    if (!adjustTarget || adjustQty <= 0) return
     setBusy(true)
+    setError('')
     try {
-      const res = await api(`inventory/${item.id}/adjust`, {
+      const res = await api(`inventory/${adjustTarget.item.id}/adjust`, {
         method: 'POST',
-        body: { type, quantity: qty, reason: `Manual ${type}` },
+        body: {
+          type: adjustTarget.type,
+          quantity: adjustQty,
+          reason: adjustReason.trim() || `Manual ${adjustTarget.type}`,
+        },
       })
       if (res.newAlerts?.length) pushToasts(res.newAlerts)
+      setAdjustTarget(null)
       await Promise.all([loadPage(), loadAlertsBadge()])
-    } catch (err: any) {
-      setError(err.message)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
   }
 
-  async function handleDeleteItem(item: Row) {
-    if (!confirm(`Delete ${item.medicine_name} (${item.lot_number}) at ${item.facility_id}?`)) return
+  function requestDeleteItem(item: Row) {
+    setConfirmState({
+      title: 'Delete Inventory Batch',
+      message: `Are you sure you want to delete ${item.medicine_name} (${item.lot_number}) at ${item.facility_id}?`,
+      confirmLabel: 'Delete Batch',
+      danger: true,
+      action: async () => {
+        await api(`inventory/${item.id}`, { method: 'DELETE' })
+        await Promise.all([loadPage(), loadAlertsBadge()])
+      },
+    })
+  }
+
+  function requestExecuteTransfer(proposal: Row) {
+    setConfirmState({
+      title: 'Approve & Execute Simulated Transfer',
+      message: `Transfer ${proposal.recommended_qty} ${proposal.unit} of ${proposal.medicine_name} (Lot ${proposal.lot_number}) from ${proposal.from_facility} to ${proposal.to_facility}?`,
+      confirmLabel: `Transfer ${proposal.recommended_qty} ${proposal.unit}`,
+      action: async () => {
+        const res = await api('redistribution/execute', {
+          method: 'POST',
+          body: {
+            from_facility: proposal.from_facility,
+            to_facility: proposal.to_facility,
+            medicine_id: proposal.medicine_id,
+            lot_number: proposal.lot_number,
+            quantity: proposal.recommended_qty,
+          },
+        })
+        if (res.newAlerts?.length) pushToasts(res.newAlerts)
+        setStatusNotice(
+          `Simulated transfer completed: ${proposal.recommended_qty} ${proposal.unit} of ${proposal.medicine_name} moved from ${proposal.from_facility} to ${proposal.to_facility}.`
+        )
+        await Promise.all([loadPage(), loadAlertsBadge()])
+      },
+    })
+  }
+
+  async function handleConfirmAction() {
+    if (!confirmState) return
     setBusy(true)
+    setError('')
     try {
-      await api(`inventory/${item.id}`, { method: 'DELETE' })
-      await Promise.all([loadPage(), loadAlertsBadge()])
-    } catch (err: any) {
-      setError(err.message)
+      await confirmState.action()
+      setConfirmState(null)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
+      setConfirmState(null)
     } finally {
       setBusy(false)
     }
@@ -321,8 +453,8 @@ export default function Workspace({ feature }: { feature: string }) {
       })
       if (res.newAlerts?.length) pushToasts(res.newAlerts)
       await Promise.all([loadPage(), loadAlertsBadge()])
-    } catch (err: any) {
-      setError(err.message)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
@@ -333,8 +465,8 @@ export default function Workspace({ feature }: { feature: string }) {
     try {
       await api(`alerts/${id}/acknowledge`, { method: 'POST', body: {} })
       await Promise.all([loadPage(), loadAlertsBadge()])
-    } catch (err: any) {
-      setError(err.message)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
@@ -375,11 +507,13 @@ export default function Workspace({ feature }: { feature: string }) {
       if (res.mailResult?.sent) {
         setStatusNotice(`Email sent to ${emailForm.recipient.trim()} (Status: ${res.mailResult.status}).`)
       } else {
-        setStatusNotice(`Email ${res.mailResult?.status || 'skipped'}: ${res.mailResult?.reason || 'Configure BREVO_API_KEY on server to deliver live emails.'}`)
+        setStatusNotice(
+          `Email ${res.mailResult?.status || 'skipped'}: ${res.mailResult?.reason || 'Configure BREVO_API_KEY on server to deliver live emails.'}`
+        )
       }
       await loadPage()
-    } catch (err: any) {
-      setError(err.message)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
@@ -391,14 +525,22 @@ export default function Workspace({ feature }: { feature: string }) {
       const res = await api('alerts/check', { method: 'POST', body: {} })
       if (res.created?.length) pushToasts(res.created)
       await Promise.all([loadPage(), loadAlertsBadge()])
-    } catch (err: any) {
-      setError(err.message)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err))
     } finally {
       setBusy(false)
     }
   }
 
   const pageTitle = PAGES.find((p) => p.key === feature)?.label || 'Dashboard'
+
+  if (!authReady) {
+    return (
+      <div className="shell" style={{ display: 'grid', placeItems: 'center', minHeight: '100vh' }}>
+        <p role="status">Verifying session…</p>
+      </div>
+    )
+  }
 
   return (
     <div className="shell">
@@ -430,7 +572,9 @@ export default function Workspace({ feature }: { feature: string }) {
             ))}
           </nav>
           <div className="topbar-right">
-            <span className="badge">● ML Model Active</span>
+            <span className="badge" title="Active session role">
+              ● {sessionLabel}
+            </span>
             <button type="button" className="icon-pill-btn" onClick={() => openEmailModal()}>
               ✉ Email
             </button>
@@ -438,6 +582,9 @@ export default function Workspace({ feature }: { feature: string }) {
               <NavIcon k="alerts" />
               {openAlertCount > 0 && <span className="nav-badge">{openAlertCount}</span>}
             </Link>
+            <button type="button" className="icon-pill-btn" onClick={() => void handleSignOut()}>
+              Sign out
+            </button>
           </div>
         </header>
       </div>
@@ -513,7 +660,7 @@ export default function Workspace({ feature }: { feature: string }) {
               <div className="kpi-tile">
                 <small>Available Stock</small>
                 <h2>{Number(dashboardData.kpis.availableStock).toLocaleString()}</h2>
-                <span className="kpi-meta">Total dispensing units</span>
+                <span className="kpi-meta">Total usable dispensing units</span>
               </div>
               <div className="kpi-tile">
                 <small>Low-Stock Count</small>
@@ -527,7 +674,9 @@ export default function Workspace({ feature }: { feature: string }) {
                 <h2 style={{ color: dashboardData.kpis.predictedShortagesCount > 0 ? '#D97706' : '#16A34A' }}>
                   {Number(dashboardData.kpis.predictedShortagesCount).toLocaleString()}
                 </h2>
-                <span className="kpi-meta">ML 14-day risk series</span>
+                <span className="kpi-meta">
+                  {dashboardData.redistributionSummary?.totalProposals || 0} redistribution proposals ready
+                </span>
               </div>
             </div>
 
@@ -610,6 +759,37 @@ export default function Workspace({ feature }: { feature: string }) {
                   {!(dashboardData.recentAlerts || []).length && <p>No active alerts.</p>}
                 </div>
               </div>
+
+              <div className="glass-card bento-12">
+                <div className="chart-head">
+                  <div>
+                    <small>SMART REDISTRIBUTION &amp; AI DECISION INTELLIGENCE</small>
+                    <h3>Top Inter-Facility Transfer Recommendations</h3>
+                  </div>
+                  <Link href="/app/redistribution" className="btn-secondary" style={{ padding: '6px 12px', borderRadius: 999, fontSize: 12 }}>
+                    Open Redistribution Planner →
+                  </Link>
+                </div>
+                {(dashboardData.redistributionProposals || []).length > 0 ? (
+                  <div className="med-pill-list">
+                    {dashboardData.redistributionProposals.slice(0, 3).map((p: Row) => (
+                      <div key={p.id} className="med-pill-row">
+                        <div style={{ minWidth: 0 }}>
+                          <strong>
+                            {p.medicine_name} ({p.medicine_id}) · {p.from_facility} → {p.to_facility}
+                          </strong>
+                          <div className="kpi-meta">{p.rationale}</div>
+                        </div>
+                        <span className={`pill ${p.priority === 'critical' ? 'pill-crit' : 'pill-ok'}`}>
+                          Move {p.recommended_qty} {p.unit}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="kpi-meta">No urgent inter-facility transfers required right now.</p>
+                )}
+              </div>
             </div>
           </>
         )}
@@ -686,10 +866,10 @@ export default function Workspace({ feature }: { feature: string }) {
                       </td>
                       <td>
                         <div className="row-actions">
-                          <button type="button" disabled={busy} onClick={() => void handleAdjustStock(r, 'receipt')}>+ Stock</button>
-                          <button type="button" disabled={busy} onClick={() => void handleAdjustStock(r, 'issue')}>- Issue</button>
+                          <button type="button" disabled={busy} onClick={() => openAdjustModal(r, 'receipt')}>+ Stock</button>
+                          <button type="button" disabled={busy} onClick={() => openAdjustModal(r, 'issue')}>- Issue</button>
                           <button type="button" disabled={busy} onClick={() => openEditModal(r)}>Edit</button>
-                          <button type="button" className="btn-danger" disabled={busy} onClick={() => void handleDeleteItem(r)}>Delete</button>
+                          <button type="button" className="btn-danger" disabled={busy} onClick={() => requestDeleteItem(r)}>Delete</button>
                         </div>
                       </td>
                     </tr>
@@ -718,7 +898,7 @@ export default function Workspace({ feature }: { feature: string }) {
           </>
         )}
 
-        {/* 3. FORECASTING */}
+        {/* 3. FORECASTING & PROCUREMENT PLANNING */}
         {!loading && feature === 'forecasting' && forecastData && (
           <>
             <div className="toolbar">
@@ -753,14 +933,26 @@ export default function Workspace({ feature }: { feature: string }) {
               </button>
             </div>
 
-            <div className="kpi-grid" style={{ gridTemplateColumns: 'repeat(3, minmax(0, 1fr))' }}>
+            <div className="kpi-grid">
               <div className="kpi-tile">
                 <small>Current Available Stock</small>
                 <h2>{Number(forecastData.current_stock || 0).toLocaleString()}</h2>
               </div>
               <div className="kpi-tile">
-                <small>Colab ML Model</small>
+                <small>ML Model</small>
                 <h2 style={{ fontSize: 20 }}>{forecastData.model_version}</h2>
+                <span className="kpi-meta">
+                  {forecastData.quality?.fallback ? 'Fallback active' : 'LightGBM active'}
+                </span>
+              </div>
+              <div className="kpi-tile">
+                <small>Backtest MAE ({horizon}d)</small>
+                <h2>
+                  {forecastData.quality?.backtest?.horizons?.[String(horizon)]?.mae ?? '—'}
+                </h2>
+                <span className="kpi-meta">
+                  Baseline: {forecastData.quality?.backtest?.horizons?.[String(horizon)]?.baseline_mae ?? '—'}
+                </span>
               </div>
               <div className="kpi-tile">
                 <small>Shortage Prediction</small>
@@ -791,6 +983,12 @@ export default function Workspace({ feature }: { feature: string }) {
                 <ForecastDonutChart data={forecastData.predictions || []} />
               </div>
             </div>
+
+            <Planning
+              series={forecastData.planning || []}
+              preferredFacility={forecastFacility}
+              preferredMedicine={forecastMedicine}
+            />
 
             <div className="table">
               <table>
@@ -825,7 +1023,19 @@ export default function Workspace({ feature }: { feature: string }) {
           </>
         )}
 
-        {/* 4. ALERTS & SEND EMAIL */}
+        {/* 4. SMART REDISTRIBUTION & AI DECISION INTELLIGENCE */}
+        {!loading && feature === 'redistribution' && redistData && (
+          <RedistributionView
+            data={redistData}
+            transitDays={transitDays}
+            onTransitChange={setTransitDays}
+            onRefresh={() => void loadPage()}
+            onProposeExecute={requestExecuteTransfer}
+            busy={busy}
+          />
+        )}
+
+        {/* 5. ALERTS & SEND EMAIL */}
         {!loading && feature === 'alerts' && alertsData && (
           <>
             <div className="toolbar">
@@ -883,7 +1093,15 @@ export default function Workspace({ feature }: { feature: string }) {
                       <td>{a.facility_id}</td>
                       <td>{a.medicine_id}</td>
                       <td className="cell-wrap">{a.message}</td>
-                      <td>{a.status}<details><summary>History</summary><p>Detected · {new Date(a.created_at).toLocaleString()}</p>{a.acknowledged_at&&<p>Acknowledged · {new Date(a.acknowledged_at).toLocaleString()}</p>}{a.resolved_at&&<p>Recovered · {new Date(a.resolved_at).toLocaleString()}</p>}</details></td>
+                      <td>
+                        {a.status}
+                        <details>
+                          <summary>History</summary>
+                          <p>Detected · {new Date(a.created_at).toLocaleString()}</p>
+                          {a.acknowledged_at && <p>Acknowledged · {new Date(a.acknowledged_at).toLocaleString()}</p>}
+                          {a.resolved_at && <p>Recovered · {new Date(a.resolved_at).toLocaleString()}</p>}
+                        </details>
+                      </td>
                       <td>
                         <span className={`pill ${a.email_status === 'sent' ? 'pill-ok' : 'pill-warn'}`}>
                           {a.email_status}
@@ -928,147 +1146,52 @@ export default function Workspace({ feature }: { feature: string }) {
         )}
       </main>
 
-      {/* Add / Edit Medicine Modal */}
       {modalMode && (
-        <div className="modal-backdrop" onClick={() => setModalMode(null)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <h2>{modalMode === 'add' ? 'Add Medicine / Batch' : 'Edit Medicine Batch'}</h2>
-            <form className="modal-form" onSubmit={handleSaveMedicine}>
-              <div className="modal-row">
-                <label>
-                  Facility ID
-                  <input
-                    required
-                    disabled={modalMode === 'edit'}
-                    value={formState.facility_id}
-                    onChange={(e) => setFormState((s) => ({ ...s, facility_id: e.target.value }))}
-                  />
-                </label>
-                <label>
-                  Medicine Code
-                  <input
-                    required
-                    disabled={modalMode === 'edit'}
-                    placeholder="e.g. M021"
-                    value={formState.medicine_code}
-                    onChange={(e) => setFormState((s) => ({ ...s, medicine_code: e.target.value }))}
-                  />
-                </label>
-              </div>
-              <label>
-                Medicine Name
-                <input
-                  required
-                  placeholder="e.g. Azithromycin 500mg"
-                  value={formState.medicine_name}
-                  onChange={(e) => setFormState((s) => ({ ...s, medicine_name: e.target.value }))}
-                />
-              </label>
-              <div className="modal-row">
-                <label>
-                  Category
-                  <input
-                    required
-                    value={formState.category}
-                    onChange={(e) => setFormState((s) => ({ ...s, category: e.target.value }))}
-                  />
-                </label>
-                <label>
-                  Lot Number
-                  <input
-                    required
-                    value={formState.lot_number}
-                    onChange={(e) => setFormState((s) => ({ ...s, lot_number: e.target.value }))}
-                  />
-                </label>
-              </div>
-              <div className="modal-row">
-                <label>
-                  Quantity
-                  <input
-                    type="number"
-                    min={0}
-                    required
-                    value={formState.quantity}
-                    onChange={(e) => setFormState((s) => ({ ...s, quantity: Number(e.target.value) }))}
-                  />
-                </label>
-                <label>
-                  Min Stock Limit
-                  <input
-                    type="number"
-                    min={0}
-                    required
-                    value={formState.min_stock_limit}
-                    onChange={(e) => setFormState((s) => ({ ...s, min_stock_limit: Number(e.target.value) }))}
-                  />
-                </label>
-              </div>
-              <label>
-                Expiry Date
-                <input
-                  type="date"
-                  required
-                  value={formState.expiry_date}
-                  onChange={(e) => setFormState((s) => ({ ...s, expiry_date: e.target.value }))}
-                />
-              </label>
-              <div className="modal-actions">
-                <button type="button" className="btn-secondary" onClick={() => setModalMode(null)}>Cancel</button>
-                <button type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <InventoryModal
+          mode={modalMode}
+          formState={formState}
+          setFormState={setFormState}
+          busy={busy}
+          onClose={() => setModalMode(null)}
+          onSubmit={handleSaveMedicine}
+        />
       )}
 
-      {/* Send Email Modal Form */}
+      {adjustTarget && (
+        <AdjustStockModal
+          target={adjustTarget}
+          qty={adjustQty}
+          setQty={setAdjustQty}
+          reason={adjustReason}
+          setReason={setAdjustReason}
+          busy={busy}
+          onClose={() => setAdjustTarget(null)}
+          onSubmit={handleAdjustSubmit}
+        />
+      )}
+
+      {confirmState && (
+        <ConfirmModal
+          title={confirmState.title}
+          message={confirmState.message}
+          confirmLabel={confirmState.confirmLabel}
+          danger={confirmState.danger}
+          busy={busy}
+          onClose={() => setConfirmState(null)}
+          onConfirm={() => void handleConfirmAction()}
+        />
+      )}
+
       {emailModalOpen && (
-        <div className="modal-backdrop" onClick={() => setEmailModalOpen(false)}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-            <h2>Send Alert Email</h2>
-            <form className="modal-form" onSubmit={handleSendEmailSubmit}>
-              <label>
-                Recipient Email
-                <input
-                  type="email"
-                  required
-                  placeholder="admin@hospital.org"
-                  value={emailForm.recipient}
-                  onChange={(e) => setEmailForm((s) => ({ ...s, recipient: e.target.value }))}
-                />
-              </label>
-              <label>
-                Subject
-                <input
-                  required
-                  value={emailForm.subject}
-                  onChange={(e) => setEmailForm((s) => ({ ...s, subject: e.target.value }))}
-                />
-              </label>
-              <label>
-                Message
-                <textarea
-                  rows={4}
-                  required
-                  value={emailForm.message}
-                  onChange={(e) => setEmailForm((s) => ({ ...s, message: e.target.value }))}
-                />
-              </label>
-              <div className="modal-actions">
-                <button type="button" className="btn-secondary" onClick={() => setEmailModalOpen(false)}>
-                  Cancel
-                </button>
-                <button type="submit" disabled={busy}>
-                  {busy ? 'Sending…' : 'Send Email'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+        <EmailModal
+          emailForm={emailForm}
+          setEmailForm={setEmailForm}
+          busy={busy}
+          onClose={() => setEmailModalOpen(false)}
+          onSubmit={handleSendEmailSubmit}
+        />
       )}
 
-      {/* On-Screen Alert Notification Card (matches uploaded reference) */}
       {toasts.length > 0 && (
         <div className="toast-stack" aria-live="polite">
           {toasts.map((t) => {
@@ -1083,7 +1206,7 @@ export default function Workspace({ feature }: { feature: string }) {
               <div key={t.id} className={`alert-toast-card ${t.severity === 'warning' ? 'warn' : ''}`}>
                 <div className="alert-toast-top">
                   <span className="alert-toast-type">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" aria-hidden="true">
                       <circle cx="12" cy="12" r="10" />
                       <line x1="12" y1="8" x2="12" y2="12" />
                       <line x1="12" y1="16" x2="12.01" y2="16" />

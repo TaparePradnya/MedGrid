@@ -14,7 +14,7 @@ export function StockBarChart({ data }: { data: Row[] }) {
 
   return (
     <div>
-      <svg viewBox={`0 0 ${w} ${h}`} role="img" aria-label="Available stock by medicine">
+      <svg viewBox={`0 0 ${w} ${h}`} aria-label="Available stock by medicine">
         {[0.25, 0.5, 0.75, 1].map((frac) => (
           <line
             key={frac}
@@ -32,11 +32,23 @@ export function StockBarChart({ data }: { data: Row[] }) {
           const limitY = h - pad - (Number(d.min_stock_limit || 0) / maxVal) * (h - pad * 2)
           const isLow = Number(d.stock) < Number(d.min_stock_limit)
           return (
+            // biome-ignore lint/a11y/useSemanticElements: SVG chart marks cannot contain native HTML buttons.
             <g
               key={d.code}
+              tabIndex={0}
+              role="button"
+              onClick={() => setHoverIdx(i)}
+              onKeyDown={event => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  setHoverIdx(i)
+                }
+              }}
+              aria-label={`${d.name} (${d.code}): ${d.stock} units available, minimum limit ${d.min_stock_limit}`}
               onMouseEnter={() => setHoverIdx(i)}
               onMouseLeave={() => setHoverIdx(null)}
-              style={{ cursor: 'pointer' }}
+              onFocus={() => setHoverIdx(i)}
+              onBlur={() => setHoverIdx(null)}
             >
               <rect
                 x={x}
@@ -60,7 +72,7 @@ export function StockBarChart({ data }: { data: Row[] }) {
         <span><i className="dot" style={{ background: '#F59E0B' }} /> Min stock limit</span>
       </div>
       {hoverIdx !== null && data[hoverIdx] && (
-        <div className="chart-tooltip">
+        <div className="chart-tooltip" aria-live="polite">
           <strong>{data[hoverIdx].name} ({data[hoverIdx].code})</strong>: {data[hoverIdx].stock} units available (min limit: {data[hoverIdx].min_stock_limit})
         </div>
       )}
@@ -92,7 +104,7 @@ export function DemandLineChart({
 
   return (
     <div>
-      <svg viewBox={`0 0 ${w} ${h}`} role="img" aria-label="Demand vs projected stock">
+      <svg viewBox={`0 0 ${w} ${h}`} aria-label="Demand vs projected stock">
         <defs>
           <linearGradient id="stockFill" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#3B82F6" stopOpacity="0.24" />
@@ -113,35 +125,49 @@ export function DemandLineChart({
         <polygon points={areaPts} fill="url(#stockFill)" />
         <polyline fill="none" stroke="#3B82F6" strokeWidth="2.8" points={stockPts} />
         <polyline fill="none" stroke="#1E50A0" strokeWidth="2.8" strokeDasharray="6 4" points={demandPts} />
-        {data.map((r, i) => (
-          <g key={r.forecast_date || r.date || i}>
-            <circle
-              cx={toX(i)}
-              cy={toY(Number(r[demandKey] || 0))}
-              r={hoverIdx === i ? 5 : 3}
-              fill="#1E50A0"
+        {data.map((r, i) => {
+          const dt = r.forecast_date || r.date
+          return (
+            // biome-ignore lint/a11y/useSemanticElements: SVG chart marks cannot contain native HTML buttons.
+            <g
+              key={dt || i}
+              tabIndex={0}
+              role="button"
+              onClick={() => setHoverIdx(i)}
+              onKeyDown={event => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault()
+                  setHoverIdx(i)
+                }
+              }}
+              aria-label={`${dt}: demand ${Number(r[demandKey]).toFixed(1)}, projected stock ${Number(r[stockKey]).toFixed(1)}`}
               onMouseEnter={() => setHoverIdx(i)}
               onMouseLeave={() => setHoverIdx(null)}
-              style={{ cursor: 'pointer' }}
-            />
-            <circle
-              cx={toX(i)}
-              cy={toY(Number(r[stockKey] || 0))}
-              r={hoverIdx === i ? 5 : 3}
-              fill="#3B82F6"
-              onMouseEnter={() => setHoverIdx(i)}
-              onMouseLeave={() => setHoverIdx(null)}
-              style={{ cursor: 'pointer' }}
-            />
-          </g>
-        ))}
+              onFocus={() => setHoverIdx(i)}
+              onBlur={() => setHoverIdx(null)}
+            >
+              <circle
+                cx={toX(i)}
+                cy={toY(Number(r[demandKey] || 0))}
+                r={hoverIdx === i ? 5 : 3}
+                fill="#1E50A0"
+              />
+              <circle
+                cx={toX(i)}
+                cy={toY(Number(r[stockKey] || 0))}
+                r={hoverIdx === i ? 5 : 3}
+                fill="#3B82F6"
+              />
+            </g>
+          )
+        })}
       </svg>
       <div className="chart-legend">
         <span><i className="dot" style={{ background: '#3B82F6' }} /> Projected Stock</span>
         <span><i className="dot" style={{ background: '#1E50A0' }} /> Predicted Demand</span>
       </div>
       {hoverIdx !== null && data[hoverIdx] && (
-        <div className="chart-tooltip">
+        <div className="chart-tooltip" aria-live="polite">
           <strong>{data[hoverIdx].forecast_date || data[hoverIdx].date}</strong> · Demand:{' '}
           {Number(data[hoverIdx][demandKey]).toFixed(1)} units · Projected Stock:{' '}
           {Number(data[hoverIdx][stockKey]).toFixed(1)} units
@@ -173,7 +199,7 @@ export function ForecastDonutChart({ data }: { data: Row[] }) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
-      <svg viewBox="0 0 160 160" style={{ width: 168, height: 168 }} role="img" aria-label="Forecast demand coverage circular chart">
+      <svg viewBox="0 0 160 160" style={{ width: 168, height: 168 }} role="img" aria-label={`Forecast demand coverage: ${coveragePct}% covered`}>
         <circle cx="80" cy="80" r={r} fill="none" stroke="rgba(148,163,184,0.2)" strokeWidth="18" />
         {segments.map((seg) => {
           const len = (seg.value / total) * circ

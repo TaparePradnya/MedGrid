@@ -1,6 +1,6 @@
-# 🏥 MedGrid: Smart Medicine Inventory & ML Demand Forecasting Platform
+# MedGrid — AI-Powered Medicine Supply Intelligence Platform
 ### Multi-Facility Real-Time Stock Intelligence, LightGBM Forecasting & Automated Alerting
-#### Powered by Next.js 16, Node.js + Express, Python FastAPI (LightGBM), Supabase Realtime & Brevo
+#### Next.js 16, React 19, Express 5, FastAPI, LightGBM, Supabase Realtime and Gemini
 
 [![Next.js](https://img.shields.io/badge/Frontend-Next.js%2016-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)](https://nextjs.org/)
 [![Node.js](https://img.shields.io/badge/Backend-Node.js%2022%20%2B%20Express-339933?logo=nodedotjs&logoColor=white)](https://expressjs.com/)
@@ -19,9 +19,11 @@
 | Portal / Service | Local (`demo.sh`) | Docker Compose | Description |
 | :--- | :--- | :--- | :--- |
 | **Landing Page** | [http://localhost:3000](http://localhost:3000) | [http://localhost:3100](http://localhost:3100) | Network overview (`F001`–`F005`) and workflow introduction |
-| **Operations Dashboard** | [http://localhost:3000/app](http://localhost:3000/app) | [http://localhost:3100/app](http://localhost:3100/app) | Live KPIs, Bento Grid charts, medicine watchlist, and recent alerts |
+| **Login & Demo Access** | [http://localhost:3000/login](http://localhost:3000/login) | [http://localhost:3100/login](http://localhost:3100/login) | One-click **Sign in Demo** (Network Admin or `F001`–`F005`) & Supabase Auth |
+| **Operations Dashboard** | [http://localhost:3000/app](http://localhost:3000/app) | [http://localhost:3100/app](http://localhost:3100/app) | Live KPIs, Bento Grid charts, watchlist, alerts & top transfer proposals |
 | **Inventory Control** | [http://localhost:3000/app/inventory](http://localhost:3000/app/inventory) | [http://localhost:3100/app/inventory](http://localhost:3100/app/inventory) | Batch/lot CRUD, `+ Stock` / `- Issue` adjustments, search & filters |
-| **ML Demand Forecasting** | [http://localhost:3000/app/forecasting](http://localhost:3000/app/forecasting) | [http://localhost:3100/app/forecasting](http://localhost:3100/app/forecasting) | 7/14/30-day LightGBM demand forecasts and shortage risk dates |
+| **ML Forecasting & Planning** | [http://localhost:3000/app/forecasting](http://localhost:3000/app/forecasting) | [http://localhost:3100/app/forecasting](http://localhost:3100/app/forecasting) | 7/14/30-day LightGBM forecasts, backtest MAE & lead-time reorder simulator |
+| **Smart Redistribution** | [http://localhost:3000/app/redistribution](http://localhost:3000/app/redistribution) | [http://localhost:3100/app/redistribution](http://localhost:3100/app/redistribution) | Inter-facility surplus/expiry transfer proposals & AI decision insights |
 | **Alerts & Email Console** | [http://localhost:3000/app/alerts](http://localhost:3000/app/alerts) | [http://localhost:3100/app/alerts](http://localhost:3100/app/alerts) | Low-stock, expiry, and ML shortage alerts with Brevo email modal |
 | **Express API Health** | [http://localhost:8000/health](http://localhost:8000/health) | [http://localhost:8100/health](http://localhost:8100/health) | Reports API, database mode, ML service, and Brevo status |
 | **Python ML Service** | [http://localhost:8001/health](http://localhost:8001/health) | [http://localhost:8001/health](http://localhost:8001/health) | FastAPI health check (`model_loaded`, `model_version`, `trained_through`) |
@@ -65,8 +67,9 @@ flowchart TD
     end
 
     subgraph Backend["3. Node.js + Express API (:8000 / :8100)"]
-        AUTH["Auth Middleware (Supabase JWT / Demo Tokens)"]
-        ROUTES["REST API (/api/dashboard, /inventory, /forecasting, /alerts, /email)"]
+        AUTH["Auth Middleware (Strict Bearer JWT / Demo Tokens)"]
+        ROUTES["REST API (/api/dashboard, /inventory, /forecasting, /redistribution, /alerts, /email)"]
+        REDIST["Redistribution & AI Decision Engine (redistribution.js)"]
         MONITOR["Deterministic Stock & Expiry Monitor (runStockMonitor · 60s loop)"]
         BGF["Background Batch Forecast Loop (runBackgroundForecastCycle · 120s loop)"]
         BREVO["Brevo Email Dispatcher (REST v3 API & Nodemailer SMTP)"]
@@ -79,9 +82,11 @@ flowchart TD
     end
 
     subgraph Presentation["5. Next.js 16 + React 19 Web Workspace (:3000 / :3100)"]
-        DASH["Dashboard (/app) · KPIs & Bento Grid Charts"]
+        LOGIN["Login (/login) · Sign in Demo & Supabase Auth"]
+        DASH["Dashboard (/app) · KPIs, Charts & Transfer Previews"]
         INV["Inventory (/app/inventory) · Lot CRUD & Stock Adjustments"]
-        FORE["Forecasting (/app/forecasting) · Demand Trajectory & Coverage"]
+        FORE["Forecasting (/app/forecasting) · ML Trajectory & Reorder Simulator"]
+        RED["Redistribution (/app/redistribution) · Transfer Proposals & AI Insights"]
         ALERTS["Alerts (/app/alerts) · Deduplicated Feed & Email Modal"]
     end
 
@@ -180,7 +185,7 @@ MedGrid/
 ├── predictions.csv                  # Pre-computed forecast seed data (1,400 rows)
 ├── MedGrid_simulation.ipynb         # Simulation & exploration notebook
 ├── docs/
-│   ├── docker.md                    # Docker notes (note: references an earlier stack)
+│   ├── docker.md                    # Docker Compose deployment & workflow guide
 │   └── performance-review.md        # Performance review notes
 ├── scripts/
 │   └── demo.sh                      # Launches ML service (:8001), Express API (:8000), Next.js (:3000)
@@ -189,20 +194,25 @@ MedGrid/
 │   └── forecast_access.sql          # Facility RLS policies & publish_forecasts/current_forecasts RPCs
 ├── frontend/
 │   ├── Dockerfile                   # Multi-stage Next.js standalone production image
+│   ├── .env.local.example           # Frontend environment variable template
 │   ├── next.config.mjs              # Standalone output toggle (MEDGRID_STANDALONE=1)
 │   ├── package.json                 # Next.js 16, React 19, Supabase JS client
 │   └── app/
 │       ├── layout.tsx               # Root HTML layout & metadata
 │       ├── page.tsx                 # Landing page (/)
+│       ├── login/page.tsx           # Login page (/login) with one-click Sign in Demo
 │       ├── style.css                # Application styles
-│       ├── client.ts                # API fetch wrapper & Supabase browser client
-│       ├── charts.tsx               # StockBarChart, DemandLineChart, ForecastDonutChart
-│       ├── planning.tsx             # Reorder & delivery simulation component
-│       ├── workspace.tsx            # 4-view workspace shell & state management
+│       ├── client.ts                # API fetch wrapper, demo session helpers & Supabase client
+│       ├── charts.tsx               # Keyboard-accessible SVG charts
+│       ├── modals.tsx               # Accessible ARIA dialogs (Inventory, Adjust, Confirm, Email)
+│       ├── planning.tsx             # Reorder & delivery lead-time simulator component
+│       ├── redistribution.tsx       # Smart redistribution proposals & AI decision insights
+│       ├── workspace.tsx            # 5-view workspace shell & state management
 │       └── app/[[...feature]]/
-│           └── page.tsx             # Dynamic route handler (/app, /inventory, /forecasting, /alerts)
+│           └── page.tsx             # Dynamic route handler (/app, /inventory, /forecasting, /redistribution, /alerts)
 ├── server/
 │   ├── Dockerfile                   # Node 22 slim API container
+│   ├── .env.example                 # Backend environment variable template
 │   ├── package.json                 # Express, Supabase JS, Nodemailer, CORS, dotenv
 │   ├── data/
 │   │   └── local_db.json            # Auto-generated local JSON database (when Supabase is unset)
@@ -210,19 +220,23 @@ MedGrid/
 │       ├── index.js                 # Express routes, background forecast & monitor loops
 │       ├── config.js                # Environment configuration loader
 │       ├── db.js                    # Dual Supabase / local JSON data access layer
-│       ├── access.js                # JWT / demo-token auth & facility scoping middleware
+│       ├── access.js                # Strict JWT / demo-token auth & facility scoping middleware
 │       ├── stock.js                 # Inclusive expiry usableUnits & stockTotals helpers
+│       ├── redistribution.js        # Inter-facility surplus matching & AI decision intelligence
 │       ├── monitor.js               # Deterministic low-stock, expiry & ML shortage monitor
 │       ├── brevo.js                 # Brevo v3 REST API & Nodemailer SMTP email dispatcher
 │       ├── seed.js                  # Supabase database seeding script
 │       ├── access.test.js           # Auth & stockTotals unit tests
-│       └── stock.test.js            # Stock & expiry helper unit tests
+│       ├── stock.test.js            # Stock & expiry helper unit tests
+│       ├── redistribution.test.js   # Redistribution & expiry-waste unit tests
+│       └── api.test.js              # Express API integration tests
 └── ml_service/
     ├── Dockerfile                   # Python 3.12 slim container (auto-trains if .pkl missing)
     ├── requirements.txt             # FastAPI, Uvicorn, LightGBM, scikit-learn, pandas, joblib
     ├── app.py                       # FastAPI inference service (/health, /predict, /predict-batch)
     ├── train_model.py               # Feature engineering, 28-day validation, full refit
     ├── backtest.py                  # 4-origin recursive backtest evaluation script
+    ├── test_app.py                  # FastAPI TestClient unit tests
     ├── demand_model.pkl             # Trained LightGBM model artifact
     ├── metrics.json                 # Holdout validation MAE & training metadata
     └── backtest.json                # Recursive backtest metrics across 7/14/30-day horizons
@@ -261,7 +275,7 @@ npm ci --prefix frontend
 ```
 
 ### 5. Configure Environment Variables (Optional for Local Mode)
-> **Note:** No `.env.example` file is currently committed in the repository. If you omit these files, MedGrid runs in local seeded mode (`server/data/local_db.json`) with demo personas enabled.
+Copy `server/.env.example` to `server/.env` and `frontend/.env.local.example` to `frontend/.env.local`. If omitted, MedGrid runs in local seeded mode (`server/data/local_db.json`) with demo personas enabled (`MEDGRID_DEMO=1`).
 
 Create `server/.env`:
 ```ini
@@ -351,8 +365,11 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=
 | `PUT` | `/api/inventory/:id` | Updates batch fields (and catalog metadata if network admin), logs `adjustment`, runs monitor. |
 | `POST` | `/api/inventory/:id/adjust` | Adjusts batch stock (`{ "type": "receipt" \| "issue", "quantity": 10, "reason": "..." }`). |
 | `DELETE` | `/api/inventory/:id` | Deletes a batch and re-runs the stock monitor. |
-| `GET` | `/api/forecasting` | Returns stored forecasts (`?facility_id=F001&medicine_id=M001&horizon=14`), usable stock, and recent transactions. |
+| `GET` | `/api/forecasting` | Returns stored forecasts (`?facility_id=F001&medicine_id=M001&horizon=14`), `planning` series, `quality` backtest metrics, and recent transactions. |
 | `POST` | `/api/forecasting/run` | Runs live ML inference via `ml_service/predict`, replaces stored forecasts for the pair, and runs monitor. |
+| `GET` | `/api/redistribution` | Computes surplus-to-shortage inter-facility transfer proposals (`?transit_days=1`) and AI decision insights. |
+| `POST` | `/api/redistribution/explain` | Accepts an insight ID and transit time. Returns a Gemini explanation of the authorized recommendation, or the planner text when no key is configured. |
+| `POST` | `/api/redistribution/execute` | Executes an authorized inter-facility transfer, updating donor/recipient lots and logging `issue`/`receipt` transactions. |
 | `GET` | `/api/alerts` | Paginated alerts (`?status=all\|open\|acknowledged\|resolved&alert_type=all\|low_stock\|predicted_shortage\|expiring_soon`). |
 | `POST` | `/api/alerts/:id/acknowledge` | Marks an alert as `acknowledged`. |
 | `POST` | `/api/alerts/check` | Manually triggers `runStockMonitor()`. |
@@ -371,24 +388,32 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=
 
 ## 🧪 Automated Testing Suite
 
-Backend unit tests use Node's built-in test runner (`node:test`):
-
+### Backend Unit & API Integration Tests (`node:test`)
 ```bash
-node --test server/src/access.test.js server/src/stock.test.js
+npm test --prefix server
+npm run lint --prefix frontend
 ```
 
-Latest observed output (`5` tests across `server/src/access.test.js` and `server/src/stock.test.js`):
-- **4 passing:** `hosted verification uses protected claims`, `combine lots and exclude stock after its expiry day`, `excludes expired lots from usableUnits`, `aggregates usable units per facility and medicine`.
-- **1 failing:** `anonymous, disabled demo and foreign facilities are denied` (`server/src/access.test.js:13` expects HTTP `401` for anonymous requests, whereas `server/src/access.js` currently calls `next()` with `req.facility = null` when no `Authorization` header is present).
+The 23 Node tests cover access control, inventory arithmetic, redistribution, cached reads, concurrent dispatch and Gemini success and failure handling. The suite enforces 100% line coverage for `stock.js` and `redistribution.js`. The latency diagnostic reports p95 over 40 warm local HTTP requests with a facility demo identity.
+
+### Python ML Service Tests (`unittest`)
+```bash
+.venv/bin/python -m unittest -v ml_service/test_app.py
+```
+All **3 tests pass**: `/health`, `/predict` & vectorized `/predict-batch` (including `moving-avg-fallback`), and `400` validation on empty history.
+
+### Frontend Production Build & TypeScript Check
+```bash
+npm run build --prefix frontend
+```
 
 ---
 
 ## ⚠️ Known Limitations & Roadmap
 
-- **Unwired Planning Component:** `frontend/app/planning.tsx` implements a client-side reorder and delivery-delay simulator (`Planning`), and `/api/dashboard` returns `planning` and `quality` payloads, but `Planning` is not yet rendered in `frontend/app/workspace.tsx`.
-- **Stale Docker Doc:** `docs/docker.md` describes an earlier Python-only backend/worker architecture rather than the current Node.js + Express + FastAPI Compose setup in `compose.yaml`.
-- **Anonymous API Access:** `server/src/access.js` allows unauthenticated `/api/*` requests when no `Authorization` header is sent (causing the failing assertion in `access.test.js`).
-- **Missing Templates & License:** No `.env.example` or `LICENSE` files are currently committed in the repository.
+- **Database Query Scaling:** In Supabase mode, `db.getInventory()`, `db.getMedicines()`, and `db.getNotifications()` currently fetch full table rows before in-memory aggregation; SQL views or RPC aggregations would improve scaling for large multi-year deployments.
+- **Cold-Start Fallback:** Unseen facility or medicine codes fall back to a weighted moving average until `train_model.py` is re-run.
+- **License File:** No `LICENSE` file is currently committed in the repository.
 
 ---
 
@@ -397,3 +422,11 @@ Latest observed output (`5` tests across `server/src/access.test.js` and `server
 No `LICENSE` file is currently present in this repository (license terms are unspecified).
 
 - **Repository:** [https://github.com/TaparePradnya/MedGrid](https://github.com/TaparePradnya/MedGrid)
+
+### Gemini and deployment
+
+Set `GEMINI_API_KEY` in `server/.env` and optionally override `GEMINI_MODEL`. In Redistribution, select **Explain recommendation** to send that facility’s planning insight to Gemini. Quantities and transfer decisions come from the deterministic planner. Warm plans are cached for three seconds and API inventory and forecast updates invalidate the cache.
+
+Apply `supabase/schema.sql` followed by `supabase/forecast_access.sql` when setting up Supabase. Existing installations need the new `transfer_lot` function and its service-role grant. PostgreSQL commits the donor debit, recipient credit and both ledger entries together. Local demo mode uses single-process in-memory updates with deferred JSON persistence.
+
+GitHub Actions runs lint, coverage-gated API tests, Python ML tests and the production frontend build. Version tags beginning with `v` publish three Docker images to GitHub Container Registry after verification. Configure repository variables `PUBLIC_API_URL`, `SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` for the release frontend. Production API deployments should use Supabase authentication with `MEDGRID_DEMO=0`.

@@ -8,8 +8,9 @@ export default function Home() {
           <span className="brand-mark">✚</span>
           <span>MedGrid</span>
         </strong>
-        <nav>
+        <nav aria-label="Landing navigation">
           <a href="#workflow">How it works</a>
+          <Link href="/login">Sign in</Link>
           <Link href="/app">Dashboard ↗</Link>
         </nav>
       </header>
@@ -22,12 +23,18 @@ export default function Home() {
             before they <em>happen.</em>
           </h1>
           <p>
-            Real-time stock monitoring, ML-powered demand forecasting, expiry tracking, and
-            automated Brevo email alerts across your medical facilities.
+            Real-time stock monitoring, ML-powered demand forecasting, smart inter-facility
+            redistribution, expiry tracking, and automated Brevo email alerts across your medical
+            facilities.
           </p>
-          <Link className="cta" href="/app">
-            Launch dashboard ↗
-          </Link>
+          <div className="hero-actions">
+            <Link className="cta" href="/login">
+              Sign in Demo ↗
+            </Link>
+            <Link className="cta btn-secondary" href="/app">
+              Launch dashboard
+            </Link>
+          </div>
         </div>
         <div className="network">
           <div className="diagram">
@@ -61,19 +68,20 @@ export default function Home() {
           </div>
           <div className="caption">
             <span>Facility network</span>
-            <span>Real-time · ML · Brevo</span>
+            <span>Real-time · ML · Redistribution</span>
           </div>
         </div>
       </section>
       <section id="workflow">
         <small>HOW IT WORKS</small>
-        <h2>Four focused views. Zero clutter.</h2>
+        <h2>Five focused views. Zero clutter.</h2>
         <div className="cards">
           {[
             ['01', 'Dashboard & Monitoring', 'Live KPIs, interactive stock charts, and instant low-stock visibility via Supabase Realtime.'],
             ['02', 'Inventory Control', 'Add, edit, delete, search, and filter medicine batches with stock levels and expiry dates.'],
-            ['03', 'ML Forecasting', 'Colab-trained LightGBM model predicts future demand, stock trajectory, and upcoming shortages.'],
-            ['04', 'Automated Alerts', 'Instant toast notifications, alert history, and deduplicated Brevo email alerts.'],
+            ['03', 'ML Forecasting & Planning', 'LightGBM predicts future demand and stockouts alongside lead-time reorder & delay simulations.'],
+            ['04', 'Smart Redistribution', 'Pairs surplus and near-expiry lots with shortage facilities and generates explainable transfer proposals.'],
+            ['05', 'Automated Alerts', 'Instant toast notifications, alert history, and deduplicated Brevo email alerts.'],
           ].map(([step, title, body]) => (
             <article key={title}>
               <span className="card-step">{step}</span>

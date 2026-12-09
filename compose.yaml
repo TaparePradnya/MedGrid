@@ -22,20 +22,14 @@ services:
       dockerfile: server/Dockerfile
     init: true
     restart: unless-stopped
+    env_file:
+      - path: ./server/.env
+        required: false
     environment:
       MEDGRID_DEMO: "${MEDGRID_DEMO:-1}"
       PORT: 8000
       FRONTEND_ORIGIN: http://localhost:${WEB_PORT:-3100}
       ML_SERVICE_URL: http://ml_service:8001
-      SUPABASE_URL: "${SUPABASE_URL:-}"
-      SUPABASE_SERVICE_ROLE_KEY: "${SUPABASE_SERVICE_ROLE_KEY:-}"
-      BREVO_API_KEY: "${BREVO_API_KEY:-}"
-      BREVO_SMTP_USER: "${BREVO_SMTP_USER:-}"
-      BREVO_SMTP_HOST: "${BREVO_SMTP_HOST:-smtp-relay.brevo.com}"
-      BREVO_SMTP_PORT: "${BREVO_SMTP_PORT:-587}"
-      BREVO_SENDER_EMAIL: "${BREVO_SENDER_EMAIL:-alerts@medgrid.local}"
-      BREVO_SENDER_NAME: "${BREVO_SENDER_NAME:-MedGrid Smart Inventory}"
-      BREVO_ALERT_RECIPIENT: "${BREVO_ALERT_RECIPIENT:-}"
       EXPIRY_WARNING_DAYS: "${EXPIRY_WARNING_DAYS:-30}"
     ports:
       - "127.0.0.1:${API_PORT:-8100}:8000"

@@ -1,6 +1,8 @@
+import { explainInsight } from './briefing.js';
 import express from 'express';
-import {readFileSync} from 'node:fs';
-const backtest = JSON.parse(readFileSync(new URL('../../ml_service/backtest.json',import.meta.url),'utf8'));
+import { readFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+const backtest = JSON.parse(readFileSync(new URL('../../ml_service/backtest.json', import.meta.url), 'utf8'));
 import cors from 'cors';
 import { config } from './config.js';
 import { db, supabase, isSupabaseConfigured } from './db.js';
@@ -9,8 +11,41 @@ import { sendAlertEmail } from './brevo.js';
 
 import { authenticate, visible } from './access.js';
 import { usableUnits, stockTotals } from './stock.js';
-const today = () => new Date().toISOString().slice(0,10);
-const app = express();
+import { computeRedistributionPlan, summarizePlan } from './redistribution.js';
+const today = () => new Date().toISOString().slice(0, 10);
+
+function buildPlanningAndQuality(inventory, forecasts, medMap) {
+  const planning = new Map();
+  for (const lot of inventory) {
+    const id = lot.facility_id + '::' + lot.medicine_id;
+    if (!planning.has(id)) {
+      planning.set(id, {
+        facility: lot.facility_id,
+        medicine: lot.medicine_id,
+        limit: medMap.get(lot.medicine_id)?.min_stock_limit ?? 20,
+        lots: [],
+        days: [],
+      });
+    }
+    planning.get(id).lots.push({ expiry: lot.expiry_date, quantity: usableUnits(lot, today()) });
+  }
+  let published = null, oldestOrigin = null, fallback = false;
+  for (const row of forecasts) {
+    planning.get(row.facility_id + '::' + row.medicine_id)?.days.push({
+      date: row.forecast_date,
+      demand: row.predicted_demand,
+    });
+    if (!published || row.created_at > published) published = row.created_at;
+    if (!oldestOrigin || row.as_of_date < oldestOrigin) oldestOrigin = row.as_of_date;
+    fallback ||= row.model_version?.includes('fallback');
+  }
+  return {
+    planning: [...planning.values()].filter((s) => s.days.length),
+    quality: { published, oldestOrigin, fallback, backtest },
+  };
+}
+
+export const app = express();
 app.use(cors({
   origin: config.frontendOrigin === '*'
     ? true
@@ -43,8 +78,9 @@ app.get('/health', async (_req, res) => {
   });
 });
 
-app.use('/api', authenticate(supabase, process.env.MEDGRID_DEMO === '1'));
-app.get('/api/me', (req,res) => res.json({facility_id:req.facility,network_admin:!req.facility}));
+const allowDemo = process.env.MEDGRID_DEMO === '1' || (!isSupabaseConfigured && process.env.MEDGRID_DEMO !== '0');
+app.use('/api', authenticate(supabase, allowDemo));
+app.get('/api/me', (req, res) => res.json({ facility_id: req.facility, network_admin: !req.facility }));
 
 // 1. Dashboard Overview Endpoint
 app.get('/api/dashboard', async (req, res) => {
@@ -118,23 +154,24 @@ app.get('/api/dashboard', async (req, res) => {
 
     const facilities = Array.from(new Set(visible(req, inventory).map((i) => i.facility_id))).sort();
 
-    const planning = new Map();
-    for (const lot of filteredInv) {
-      const id = lot.facility_id+'::'+lot.medicine_id;
-      if (!planning.has(id)) planning.set(id, {facility:lot.facility_id,medicine:lot.medicine_id,
-        limit:medMap.get(lot.medicine_id)?.min_stock_limit ?? 20,lots:[],days:[]});
-      planning.get(id).lots.push({expiry:lot.expiry_date,quantity:usableUnits(lot,today())});
-    }
-    let published=null, oldestOrigin=null, fallback=false;
-    for (const row of forecasts) {
-      planning.get(row.facility_id+'::'+row.medicine_id)?.days.push({date:row.forecast_date,demand:row.predicted_demand});
-      if (!published || row.created_at>published) published=row.created_at;
-      if (!oldestOrigin || row.as_of_date<oldestOrigin) oldestOrigin=row.as_of_date;
-      fallback ||= row.model_version?.includes('fallback');
-    }
+    const { planning, quality } = buildPlanningAndQuality(filteredInv, forecasts, medMap);
+    const allForecasts = facilityFilter ? await db.getForecasts() : forecasts;
+    const redist = computeRedistributionPlan({
+      medicines,
+      inventory,
+      forecasts: allForecasts,
+      todayIso: today(),
+      expiryWarningDays: config.expiryWarningDays,
+    });
+    const scopedProposals = req.facility
+      ? redist.proposals.filter((p) => p.from_facility === req.facility || p.to_facility === req.facility)
+      : redist.proposals;
+
     res.json({
-      planning:[...planning.values()].filter(s=>s.days.length),
-      quality:{published,oldestOrigin,fallback,backtest},
+      planning,
+      quality,
+      redistributionSummary: summarizePlan(scopedProposals, visible(req, redist.insights)),
+      redistributionProposals: scopedProposals.slice(0, 5),
       kpis: {
         totalMedicines: medicines.length,
         availableStock,
@@ -169,7 +206,6 @@ app.get('/api/inventory', async (req, res) => {
     let rows = inventory.map((item) => {
       const med = medMap.get(item.medicine_id);
       const minLimit = Number(med?.min_stock_limit ?? 20);
-      const qty = Number(item.quantity || 0);
       const isLowStock = totals.get(item.facility_id + "::" + item.medicine_id) < minLimit;
       const isExpired = Boolean(item.expiry_date && item.expiry_date < todayIso);
       const isExpiringSoon = Boolean(item.expiry_date && item.expiry_date <= expiryCutoff);
@@ -264,6 +300,7 @@ app.post('/api/inventory', async (req, res) => {
       reason: 'Initial batch created',
     });
 
+    planCache = new Map();
     forecastsDirty = true;
     const monitorResult = await runStockMonitor();
     res.status(201).json({ item: created, newAlerts: visible(req, monitorResult.created) });
@@ -312,6 +349,7 @@ app.put('/api/inventory/:id', async (req, res) => {
       });
     }
 
+    planCache = new Map();
     forecastsDirty = true;
     const monitorResult = await runStockMonitor();
     res.json({ item: updated, newAlerts: visible(req, monitorResult.created) });
@@ -346,6 +384,7 @@ app.post('/api/inventory/:id/adjust', async (req, res) => {
       reason: reason || (type === 'receipt' ? 'Stock receipt' : 'Dispensed / issued'),
     });
 
+    planCache = new Map();
     forecastsDirty = true;
     const monitorResult = await runStockMonitor();
     res.json({ item: updated, newAlerts: visible(req, monitorResult.created) });
@@ -359,6 +398,7 @@ app.delete('/api/inventory/:id', async (req, res) => {
     const item = await db.getInventoryById(req.params.id);
     if (!item || (req.facility && item.facility_id !== req.facility)) return res.sendStatus(404);
     await db.deleteInventory(req.params.id);
+    planCache = new Map();
     forecastsDirty = true;
     const monitorResult = await runStockMonitor();
     res.json({ deleted: true, newAlerts: visible(req, monitorResult.created) });
@@ -374,33 +414,40 @@ app.get('/api/forecasting', async (req, res) => {
     const medicineId = String(req.query.medicine_id || 'M001');
     const horizon = Math.min(90, Math.max(1, Number(req.query.horizon || 14)));
 
-    const [medicines, inventory, forecasts, history] = await Promise.all([
+    const [medicines, inventory, forecasts, allForecasts, history] = await Promise.all([
       db.getMedicines(),
       db.getInventory(),
       db.getForecasts(facilityId, medicineId),
+      db.getForecasts(req.facility || undefined, undefined),
       db.getTransactions(facilityId, medicineId, 30),
     ]);
 
+    const medMap = new Map(medicines.map((m) => [m.code, m]));
+    const scopedInv = visible(req, inventory);
+    const { planning, quality } = buildPlanningAndQuality(scopedInv, allForecasts, medMap);
+
     const currentStock = inventory
       .filter((i) => i.facility_id === facilityId && i.medicine_id === medicineId)
-      .reduce((sum, i) => sum + usableUnits(i,today()), 0);
+      .reduce((sum, i) => sum + usableUnits(i, today()), 0);
 
     const sliced = forecasts.slice(0, horizon);
     const firstShortage = sliced.find((f) => f.stockout_predicted)?.forecast_date || null;
-    const facilities = Array.from(new Set(visible(req, inventory).map((i) => i.facility_id))).sort();
+    const facilities = Array.from(new Set(scopedInv.map((i) => i.facility_id))).sort();
 
     res.json({
       facility_id: facilityId,
       medicine_id: medicineId,
       horizon,
       current_stock: currentStock,
-      model_version: sliced[0]?.model_version || 'lightgbm-colab-v1',
+      model_version: sliced[0]?.model_version || 'lightgbm-colab-v2',
       as_of_date: sliced[0]?.as_of_date || new Date().toISOString().slice(0, 10),
       first_shortage_on: firstShortage,
       predictions: sliced,
       history,
       medicines,
       facilities,
+      planning,
+      quality,
     });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -460,6 +507,7 @@ app.post('/api/forecasting/run', async (req, res) => {
     }));
 
     await db.replaceForecasts(facility_id, medicine_id, rowsToSave);
+    planCache = new Map();
     const monitorResult = await runStockMonitor();
 
     res.json({
@@ -654,6 +702,7 @@ async function runBackgroundForecastCycle() {
       }
       await db.replaceAllForecasts(allRows);
     }
+    planCache = new Map();
     forecastsDirty = false;
     await runStockMonitor();
   } catch (err) {
@@ -663,16 +712,112 @@ async function runBackgroundForecastCycle() {
   }
 }
 
-app.listen(config.port, () => {
-  console.log(`MedGrid Express API listening on http://localhost:${config.port}`);
-  console.log(`Database mode: ${isSupabaseConfigured ? 'Supabase PostgreSQL' : 'Local seeded store (consumption.csv)'}`);
-  // Initial stock check & continuous background ML + monitoring loops
-  void runStockMonitor().catch(err => console.error('Stock monitor failed:', err.message));
-  setTimeout(() => void runBackgroundForecastCycle(), 4000);
-  setInterval(() => {
-    void runStockMonitor().catch(err => console.error('Stock monitor failed:', err.message));
-  }, config.monitorIntervalMs);
-  setInterval(() => {
-    void runBackgroundForecastCycle();
-  }, 120000);
+// 5. Smart Resource Redistribution & AI Decision Intelligence
+let planCache = new Map();
+async function loadRedistributionPlan(transitDays) {
+  const cache = planCache;
+  const cached = cache.get(transitDays);
+  if (cached && cached.until > Date.now()) return cached.plan;
+  const [medicines, inventory, forecasts, transactions] = await Promise.all([
+    db.getMedicines(),
+    db.getInventory(),
+    db.getForecasts(),
+    db.getAllRecentTransactions(30),
+  ]);
+
+  const plan = computeRedistributionPlan({
+    medicines,
+    inventory,
+    forecasts,
+    transactions,
+    todayIso: today(),
+    expiryWarningDays: config.expiryWarningDays,
+    transitDays,
+  });
+  plan.facilities = [...new Set(inventory.map(row => row.facility_id))].sort();
+  cache.set(transitDays, { plan, until: Date.now() + 3000 });
+  return plan;
+}
+
+app.post('/api/redistribution/explain', async (req, res) => {
+  try {
+    const days = Number(req.body?.transit_days ?? 1);
+    if (!Number.isInteger(days) || days < 0 || days > 14) return res.status(400).json({ error: 'Invalid transit time.' });
+    const plan = await loadRedistributionPlan(days);
+    const insight = visible(req, plan.insights).find(item => item.id === req.body?.id);
+    if (!insight) return res.status(404).json({ error: 'Planning insight no longer available.' });
+    res.json(await explainInsight(insight));
+  } catch {
+    res.status(503).json({ error: 'Gemini explanation unavailable. See the planner recommendation.' });
+  }
 });
+
+app.get('/api/redistribution', async (req, res) => {
+  try {
+    const transitDays = Number(req.query.transit_days ?? 1);
+    if (!Number.isInteger(transitDays) || transitDays < 0 || transitDays > 14) return res.status(400).json({ error: 'Invalid transit time.' });
+    const plan = await loadRedistributionPlan(transitDays);
+    const proposals = req.facility
+      ? plan.proposals.filter((p) => p.from_facility === req.facility || p.to_facility === req.facility)
+      : plan.proposals;
+    const insights = req.facility
+      ? plan.insights.filter((i) => i.facility_id === req.facility)
+      : plan.insights;
+    const facilities = req.facility ? [req.facility] : plan.facilities;
+
+    res.json({
+      summary: summarizePlan(proposals, insights),
+      proposals,
+      insights,
+      facilities,
+      transit_days: transitDays,
+    });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+app.post('/api/redistribution/execute', async (req, res) => {
+  try {
+    const { from_facility, to_facility, medicine_id, lot_number, quantity } = req.body || {};
+    const qty = Number(quantity);
+    if (!from_facility || !to_facility || !medicine_id || !lot_number || !Number.isSafeInteger(qty) || qty <= 0) {
+      return res.status(400).json({ error: 'from_facility, to_facility, medicine_id, lot_number, and positive quantity are required.' });
+    }
+    if (from_facility === to_facility) {
+      return res.status(400).json({ error: 'Source and destination facilities must differ.' });
+    }
+    if (req.facility && req.facility !== from_facility) {
+      return res.status(403).json({ error: 'Only network administrators or the source facility can dispatch transfers.' });
+    }
+
+    await db.transferLot({ source: from_facility, destination: to_facility, medicine: medicine_id, lot: lot_number, units: qty });
+
+    planCache = new Map();
+    forecastsDirty = true;
+    const monitorResult = await runStockMonitor().catch(() => ({ created: [] }));
+    res.json({
+      executed: true,
+      transfer: { from_facility, to_facility, medicine_id, lot_number, quantity: qty },
+      newAlerts: visible(req, monitorResult.created),
+    });
+  } catch (err) {
+    res.status(err.code === 'P0001' ? 409 : 500).json({ error: err.message });
+  }
+});
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  app.listen(config.port, () => {
+    console.log(`MedGrid Express API listening on http://localhost:${config.port}`);
+    console.log(`Database mode: ${isSupabaseConfigured ? 'Supabase PostgreSQL' : 'Local seeded store (consumption.csv)'}`);
+    // Initial stock check & continuous background ML + monitoring loops
+    void runStockMonitor().catch((err) => console.error('Stock monitor failed:', err.message));
+    setTimeout(() => void runBackgroundForecastCycle(), 4000);
+    setInterval(() => {
+      void runStockMonitor().catch((err) => console.error('Stock monitor failed:', err.message));
+    }, config.monitorIntervalMs);
+    setInterval(() => {
+      void runBackgroundForecastCycle();
+    }, 120000);
+  });
+}

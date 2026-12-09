@@ -1,0 +1,9 @@
+{
+  "linter": {
+    "rules": {
+      "preset": "recommended",
+      "style": { "noDescendingSpecificity": "off" },
+      "suspicious": { "noExplicitAny": "off" }
+    }
+  }
+}

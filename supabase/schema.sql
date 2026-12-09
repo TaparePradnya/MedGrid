@@ -98,3 +98,32 @@ alter publication supabase_realtime add table public.medicines;
 alter publication supabase_realtime add table public.inventory;
 alter publication supabase_realtime add table public.forecasts;
 alter publication supabase_realtime add table public.notifications;
+
+-- Dispatch and both ledger entries commit together.
+create or replace function public.transfer_lot(source text, destination text, medicine text, lot text, units integer)
+returns void language plpgsql set search_path = public as $$
+declare
+  donor inventory%rowtype;
+  recipient inventory%rowtype;
+begin
+  if source = destination or units is null or units <= 0 then
+    raise exception 'Invalid transfer';
+  end if;
+  perform pg_advisory_xact_lock(hashtext(medicine), hashtext(lot));
+  update inventory set quantity = quantity - units, updated_at = now()
+    where facility_id = source and medicine_id = medicine and lot_number = lot
+      and quantity >= units and expiry_date >= current_date returning * into donor;
+  if not found then raise exception 'Source batch unavailable'; end if;
+  insert into inventory(facility_id, medicine_id, lot_number, expiry_date, quantity)
+    values(destination, medicine, lot, donor.expiry_date, units)
+    on conflict(facility_id, medicine_id, lot_number) do update
+      set quantity = inventory.quantity + excluded.quantity, updated_at = now()
+      where inventory.expiry_date = excluded.expiry_date returning * into recipient;
+  if not found then raise exception 'Destination batch expiry mismatch'; end if;
+  insert into transactions(facility_id, medicine_id, inventory_id, type, quantity, closing_stock, reason)
+    values(source, medicine, donor.id, 'issue', units, donor.quantity, 'Transfer to ' || destination),
+          (destination, medicine, recipient.id, 'receipt', units, recipient.quantity, 'Transfer from ' || source);
+end;
+$$;
+revoke all on function public.transfer_lot(text,text,text,text,integer) from public, anon, authenticated;
+grant execute on function public.transfer_lot(text,text,text,text,integer) to service_role;

@@ -6,7 +6,7 @@ import { createClient } from '@supabase/supabase-js';
 import { config } from './config.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DATA_DIR = path.resolve(__dirname, '../data');
+const DATA_DIR = process.env.MEDGRID_DATA_DIR || path.resolve(__dirname, '../data');
 const LOCAL_DB_PATH = path.join(DATA_DIR, 'local_db.json');
 const ROOT_DIR = path.resolve(__dirname, '../..');
 
@@ -79,7 +79,10 @@ export function buildSeedData() {
 
   // Keep last 45 days of consumption history per pair for fast local ML inference
   const cutoffDate = new Date();
-  const maxDateStr = consumptionRows.reduce((max, r) => (r.date > max ? r.date : max), '2026-01-01');
+  let maxDateStr = '2026-01-01';
+  for (const row of consumptionRows) {
+    if (row.date > maxDateStr) maxDateStr = row.date;
+  }
   const maxDate = new Date(maxDateStr);
   cutoffDate.setTime(maxDate.getTime() - 45 * 86400000);
   const cutoffIso = cutoffDate.toISOString().slice(0, 10);
@@ -205,6 +208,39 @@ async function readAllPages(queryForPage) {
 }
 
 export const db = {
+  async transferLot(args) {
+    if (supabase) {
+      const { error } = await supabase.rpc('transfer_lot', args);
+      if (error) throw error;
+      return;
+    }
+    const { source, destination, medicine, lot, units } = args;
+    const store = loadLocalDb();
+    const batch = facility => store.inventory.find(row => row.facility_id === facility && row.medicine_id === medicine && row.lot_number === lot);
+    const donor = batch(source);
+    let recipient = batch(destination);
+    const now = new Date().toISOString();
+    if (!donor || donor.quantity < units || donor.expiry_date < now.slice(0, 10) || (recipient && recipient.expiry_date !== donor.expiry_date)) {
+      throw Object.assign(new Error('Batch unavailable or expiry mismatch.'), { code: 'P0001' });
+    }
+    if (!recipient) {
+      recipient = { ...donor, id: crypto.randomUUID(), facility_id: destination, quantity: 0, created_at: now };
+      store.inventory.push(recipient);
+    }
+    donor.quantity -= units;
+    recipient.quantity += units;
+    for (const row of [donor, recipient]) {
+      row.updated_at = now;
+      store.transactions.unshift({
+        id: crypto.randomUUID(), facility_id: row.facility_id, medicine_id: medicine, inventory_id: row.id,
+        type: row === donor ? 'issue' : 'receipt', quantity: units, requested_qty: 0, dispensed_qty: 0,
+        closing_stock: row.quantity, reason: 'Transfer ' + source + ' to ' + destination,
+        transaction_date: now.slice(0, 10), created_at: now
+      });
+    }
+    saveLocalDb();
+  },
+
   async getMedicines() {
     if (supabase) {
       const { data, error } = await supabase.from('medicines').select('*').order('code');
@@ -353,7 +389,7 @@ export const db = {
 
   async getTransactions(facilityId, medicineId, limit = 60) {
     if (supabase) {
-      let query = supabase
+      const query = supabase
         .from('transactions')
         .select('*')
         .eq('facility_id', facilityId)

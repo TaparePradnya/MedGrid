@@ -9,7 +9,10 @@ export default async function Page({
   const path = (await params).feature || []
   const raw = path[0] || 'dashboard'
   const feature = raw === 'forecasts' ? 'forecasting' : raw
-  if (path.length > 1 || (path.length === 1 && !['inventory', 'forecasting', 'alerts'].includes(feature))) {
+  if (
+    path.length > 1 ||
+    (path.length === 1 && !['inventory', 'forecasting', 'redistribution', 'alerts'].includes(feature))
+  ) {
     notFound()
   }
   return <Workspace feature={feature} />
