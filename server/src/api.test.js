@@ -98,6 +98,48 @@ describe('Express API endpoints', () => {
   });
 
   const headers = { Authorization: 'Bearer demo-F001', 'Content-Type': 'application/json' };
+  it('creates a batch and preserves concurrent receipts during a metadata edit', async () => {
+    const create = await fetch(`${baseUrl}/api/inventory`, {
+      headers, method: 'POST', body: JSON.stringify({ medicine_code: 'M001', medicine_name: 'Fixture',
+        lot_number: 'HTTP-COMMIT', quantity: 3, expiry_date: '2030-01-01' }),
+    });
+    assert.equal(create.status, 201);
+    const { item } = await create.json();
+    const url = `${baseUrl}/api/inventory/${item.id}`;
+    const receipt = () => fetch(`${url}/adjust`, { headers, method: 'POST',
+      body: JSON.stringify({ type: 'receipt', quantity: 1 }) });
+    const responses = await Promise.all([receipt(), fetch(url, { headers, method: 'PUT',
+      body: JSON.stringify({ lot_number: 'HTTP-RENAMED' }) }), receipt()]);
+    for (const response of responses) assert.equal(response.status, 200);
+    const { db } = await import('./db.js');
+    const batch = await db.getInventoryById(item.id);
+    assert.equal(batch.quantity, 5);
+    assert.equal(batch.lot_number, 'HTTP-RENAMED');
+    const rows = await db.getTransactions('F001', 'M001');
+    assert.deepEqual(rows.filter(row => row.inventory_id === item.id).map(row => row.closing_stock), [3, 4, 5]);
+  });
+  it('records the actual dispensed units when demand exceeds stock', async () => {
+    const { db } = await import('./db.js');
+    const batch = await db.mutateInventory('create', null, 'F001', { facility_id: 'F001', medicine_id: 'M001',
+      lot_number: 'LEDGER-TEST', quantity: 3, expiry_date: '2030-01-01' });
+    const response = await fetch(`${baseUrl}/api/inventory/${batch.id}/adjust`, {
+      headers, method: 'POST', body: JSON.stringify({ type: 'issue', quantity: 5 }),
+    });
+    assert.equal(response.status, 200);
+    const rows = await db.getTransactions('F001', 'M001');
+    const record = rows.find(row => row.inventory_id === batch.id && row.type === 'issue');
+    assert.equal(record.requested_qty, 5);
+    assert.equal(record.dispensed_qty, 3);
+    assert.equal(record.closing_stock, 0);
+  });
+  it('rejects fractional stock adjustments', async () => {
+    const inventory = await fetch(`${baseUrl}/api/inventory`, { headers });
+    const { items } = await inventory.json();
+    const response = await fetch(`${baseUrl}/api/inventory/${items[0].id}/adjust`, {
+      headers, method: 'POST', body: JSON.stringify({ type: 'receipt', quantity: 0.5 }),
+    });
+    assert.equal(response.status, 400);
+  });
   const getPlan = days => fetch(`${baseUrl}/api/redistribution?transit_days=${days}`, { headers });
   const post = (path, body) => fetch(`${baseUrl}/api/redistribution/${path}`, { method: 'POST', headers, body: JSON.stringify(body) });
   it('rejects fractional transit days', async () => assert.equal((await getPlan(1.5)).status, 400));

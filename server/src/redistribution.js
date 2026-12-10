@@ -68,6 +68,9 @@ export function computeRedistributionPlan({
     if (!txByPair.has(key)) txByPair.set(key, []);
     txByPair.get(key).push(tx);
   }
+  for (const list of txByPair.values()) {
+    list.sort((a, b) => a.transaction_date.localeCompare(b.transaction_date));
+  }
 
   const facilities = Array.from(facilitySet).sort();
   const medicineCodes = Array.from(
@@ -107,7 +110,7 @@ export function computeRedistributionPlan({
       const totalUnmet = f14.reduce((s, r) => s + Number(r.projected_unmet_demand || 0), 0);
 
       // Calculate recent 7d vs 28d demand shift from transactions if available
-      const pairTx = (txByPair.get(key) || []).slice().sort((a, b) => a.transaction_date.localeCompare(b.transaction_date));
+      const pairTx = txByPair.get(key) || [];
       const recent7 = pairTx.slice(-7);
       const recent28 = pairTx.slice(-28);
       const avgRecent7 = recent7.length ? recent7.reduce((s, t) => s + Number(t.requested_qty || 0), 0) / recent7.length : avgDailyDemand;
@@ -187,6 +190,11 @@ export function computeRedistributionPlan({
         if (b.expiringRiskUnits !== a.expiringRiskUnits) return b.expiringRiskUnits - a.expiringRiskUnits;
         return b.surplusQty - a.surplusQty;
       });
+    for (const donor of donors) {
+      donor.eligibleLots = donor.lots.filter(
+        (l) => l.quantity > 0 && (!l.expiry_date || l.expiry_date >= minUsableExpiryAfterTransit)
+      );
+    }
 
     for (const rec of recipients) {
       let coveredByTransfers = 0;
@@ -195,10 +203,7 @@ export function computeRedistributionPlan({
         if (donor.facility_id === rec.facility_id || donor.remainingSurplus <= 0) continue;
 
         // Pick eligible lots from donor (FEFO: expiring-soon excess first, avoiding already-stale lots)
-        const eligibleLots = donor.lots.filter(
-          (l) => l.quantity > 0 && (!l.expiry_date || l.expiry_date >= minUsableExpiryAfterTransit)
-        );
-        for (const lot of eligibleLots) {
+        for (const lot of donor.eligibleLots) {
           if (rec.remainingDeficit <= 0 || donor.remainingSurplus <= 0) break;
           const sendQty = Math.min(rec.remainingDeficit, donor.remainingSurplus, lot.quantity);
           if (sendQty <= 0) continue;

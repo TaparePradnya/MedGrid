@@ -1,3 +1,4 @@
+import { stageInventory } from './local-inventory.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -166,7 +167,7 @@ export function buildSeedData() {
 
 let localCache = null;
 let saveTimer = null;
-let writeInFlight = Promise.resolve();
+
 
 function loadLocalDb() {
   if (localCache) return localCache;
@@ -180,6 +181,21 @@ function loadLocalDb() {
   return localCache;
 }
 
+function persistLocalSnapshotSync(snapshot = localCache) {
+  if (!localCache) return;
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  fs.writeFileSync(`${LOCAL_DB_PATH}.tmp`, JSON.stringify(snapshot));
+  fs.renameSync(`${LOCAL_DB_PATH}.tmp`, LOCAL_DB_PATH);
+}
+
+export function flushLocalDb() {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    persistLocalSnapshotSync();
+  }
+}
+
 function saveLocalDb() {
   if (!localCache) return;
   if (localCache.transactions.length > 10000) {
@@ -190,12 +206,11 @@ function saveLocalDb() {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     saveTimer = null;
-    const snapshot = JSON.stringify(localCache);
-    writeInFlight = writeInFlight
-      .then(() => fs.promises.mkdir(DATA_DIR, { recursive: true }))
-      .then(() => fs.promises.writeFile(`${LOCAL_DB_PATH}.tmp`, snapshot))
-      .then(() => fs.promises.rename(`${LOCAL_DB_PATH}.tmp`, LOCAL_DB_PATH))
-      .catch((err) => console.error('Failed to persist local_db.json:', err.message));
+    try {
+      persistLocalSnapshotSync();
+    } catch (err) {
+      console.error('Failed to persist local_db.json:', err.message);
+    }
   }, 100);
 }
 
@@ -236,7 +251,7 @@ export const db = {
     recipient.quantity += units;
     for (const row of [donor, recipient]) {
       row.updated_at = now;
-      store.transactions.unshift({
+      store.transactions.push({
         id: crypto.randomUUID(), facility_id: row.facility_id, medicine_id: medicine, inventory_id: row.id,
         type: row === donor ? 'issue' : 'receipt', quantity: units, requested_qty: 0, dispensed_qty: 0,
         closing_stock: row.quantity, reason: `Transfer ${source} to ${destination}`,
@@ -248,66 +263,14 @@ export const db = {
 
   async getMedicines() {
     if (supabase) {
-      const { data, error } = await supabase.from('medicines').select('*').order('code');
-      if (error) throw error;
-      return data || [];
+      return readAllPages(() => supabase.from('medicines').select('*').order('code'));
     }
     return [...loadLocalDb().medicines].sort((a, b) => a.code.localeCompare(b.code));
   },
 
-  async upsertMedicine(med) {
-    if (supabase) {
-      const { data, error } = await supabase
-        .from('medicines')
-        .upsert(
-          {
-            code: med.code,
-            name: med.name,
-            category: med.category || 'General',
-            unit: med.unit || 'units',
-            min_stock_limit: Number(med.min_stock_limit ?? 20),
-            updated_at: new Date().toISOString(),
-          },
-          { onConflict: 'code' }
-        )
-        .select()
-        .single();
-      if (error) throw error;
-      return data;
-    }
-    const store = loadLocalDb();
-    const existing = store.medicines.find((m) => m.code === med.code);
-    if (existing) {
-      Object.assign(existing, {
-        name: med.name ?? existing.name,
-        category: med.category ?? existing.category,
-        unit: med.unit ?? existing.unit,
-        min_stock_limit: Number(med.min_stock_limit ?? existing.min_stock_limit),
-        updated_at: new Date().toISOString(),
-      });
-      saveLocalDb();
-      return existing;
-    }
-    const created = {
-      id: crypto.randomUUID(),
-      code: med.code,
-      name: med.name,
-      category: med.category || 'General',
-      unit: med.unit || 'units',
-      min_stock_limit: Number(med.min_stock_limit ?? 20),
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-    store.medicines.push(created);
-    saveLocalDb();
-    return created;
-  },
-
   async getInventory() {
     if (supabase) {
-      const { data, error } = await supabase.from('inventory').select('*').order('facility_id').order('medicine_id');
-      if (error) throw error;
-      return data || [];
+      return readAllPages(() => supabase.from('inventory').select('*').order('facility_id').order('medicine_id').order('id'));
     }
     return [...loadLocalDb().inventory];
   },
@@ -318,40 +281,24 @@ export const db = {
       if (error) throw error;
       return data;
     }
-    return loadLocalDb().inventory.find((r) => r.id === id) || null;
+    const item = loadLocalDb().inventory.find((r) => r.id === id);
+    return item ? { ...item } : null;
   },
 
-  async insertInventory(row) {
+  async mutateInventory(operation, batchId, facility, patch, catalog = null) {
     if (supabase) {
-      const { data, error } = await supabase.from('inventory').insert(row).select().single();
+      const { data, error } = await supabase.rpc('mutate_inventory', {
+        operation, batch_id: batchId, scope_facility: facility, patch, catalog,
+      }).single();
       if (error) throw error;
       return data;
     }
-    const store = loadLocalDb();
-    const created = {
-      id: crypto.randomUUID(),
-      ...row,
-      created_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    };
-    store.inventory.push(created);
-    saveLocalDb();
-    return created;
-  },
-
-  async updateInventory(id, patch) {
-    const nextPatch = { ...patch, updated_at: new Date().toISOString() };
-    if (supabase) {
-      const { data, error } = await supabase.from('inventory').update(nextPatch).eq('id', id).select().single();
-      if (error) throw error;
-      return data;
-    }
-    const store = loadLocalDb();
-    const item = store.inventory.find((r) => r.id === id);
-    if (!item) throw new Error('Inventory item not found');
-    Object.assign(item, nextPatch);
-    saveLocalDb();
-    return item;
+    const { batch, snapshot } = stageInventory(loadLocalDb(), operation, batchId, facility, patch, catalog);
+    persistLocalSnapshotSync(snapshot);
+    localCache = snapshot;
+    clearTimeout(saveTimer);
+    saveTimer = null;
+    return batch;
   },
 
   async deleteInventory(id) {
@@ -364,32 +311,6 @@ export const db = {
     store.inventory = store.inventory.filter((r) => r.id !== id);
     saveLocalDb();
     return true;
-  },
-
-  async insertTransaction(tx) {
-    const record = {
-      id: crypto.randomUUID(),
-      facility_id: tx.facility_id,
-      medicine_id: tx.medicine_id,
-      inventory_id: tx.inventory_id || null,
-      type: tx.type,
-      quantity: Number(tx.quantity || 0),
-      requested_qty: Number(tx.requested_qty || 0),
-      dispensed_qty: Number(tx.dispensed_qty || 0),
-      closing_stock: Number(tx.closing_stock || 0),
-      reason: tx.reason || '',
-      transaction_date: tx.transaction_date || new Date().toISOString().slice(0, 10),
-      created_at: new Date().toISOString(),
-    };
-    if (supabase) {
-      const { data, error } = await supabase.from('transactions').insert(record).select().single();
-      if (error) throw error;
-      return data;
-    }
-    const store = loadLocalDb();
-    store.transactions.push(record);
-    saveLocalDb();
-    return record;
   },
 
   async getTransactions(facilityId, medicineId, limit = 60) {

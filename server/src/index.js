@@ -6,47 +6,18 @@ import { pathToFileURL } from 'node:url';
 const backtest = JSON.parse(readFileSync(new URL('../../ml_service/backtest.json', import.meta.url), 'utf8'));
 import cors from 'cors';
 import { config } from './config.js';
-import { db, supabase, isSupabaseConfigured } from './db.js';
+import { db, supabase, isSupabaseConfigured, flushLocalDb } from './db.js';
 import { runStockMonitor } from './monitor.js';
 import { sendAlertEmail } from './brevo.js';
 
 import { authenticate, visible } from './access.js';
 import { usableUnits, stockTotals } from './stock.js';
 import { computeRedistributionPlan, summarizePlan } from './redistribution.js';
-const today = () => new Date().toISOString().slice(0, 10);
-
-function buildPlanningAndQuality(inventory, forecasts, medMap) {
-  const planning = new Map();
-  for (const lot of inventory) {
-    const id = `${lot.facility_id}::${lot.medicine_id}`;
-    if (!planning.has(id)) {
-      planning.set(id, {
-        facility: lot.facility_id,
-        medicine: lot.medicine_id,
-        limit: medMap.get(lot.medicine_id)?.min_stock_limit ?? 20,
-        lots: [],
-        days: [],
-      });
-    }
-    planning.get(id).lots.push({ expiry: lot.expiry_date, quantity: usableUnits(lot, today()) });
-  }
-  let published = null, oldestOrigin = null, fallback = false;
-  for (const row of forecasts) {
-    planning.get(`${row.facility_id}::${row.medicine_id}`)?.days.push({
-      date: row.forecast_date,
-      demand: row.predicted_demand,
-    });
-    if (!published || row.created_at > published) published = row.created_at;
-    if (!oldestOrigin || row.as_of_date < oldestOrigin) oldestOrigin = row.as_of_date;
-    fallback ||= row.model_version?.includes('fallback');
-  }
-  return {
-    planning: [...planning.values()].filter((s) => s.days.length),
-    quality: { published, oldestOrigin, fallback, backtest },
-  };
-}
+import { todayIso, cutoffIso, isValidIsoDate, parsePagination, mlHeaders, createRateLimiter } from './helpers.js';
+import { buildPlanningAndQuality } from './planning-summary.js';
 
 export const app = express();
+app.set('trust proxy', 1);
 const allowedOrigins = [
   ...config.frontendOrigin.split(',').map((s) => s.trim()).filter(Boolean),
   'http://localhost:3000',
@@ -86,13 +57,14 @@ app.get('/health', async (_req, res) => {
   }
   res.json({
     status: 'ok',
+    revision: process.env.RENDER_GIT_COMMIT || null,
     database: isSupabaseConfigured ? 'supabase-postgres' : 'local-seeded-store',
     ml_service: mlStatus,
     brevo_configured: Boolean(config.brevoApiKey && config.brevoAlertRecipient),
   });
 });
 
-const allowDemo = process.env.MEDGRID_DEMO === '1' || (!isSupabaseConfigured && process.env.MEDGRID_DEMO !== '0');
+const allowDemo = process.env.MEDGRID_DEMO !== '0';
 app.use('/api', authenticate(supabase, allowDemo));
 app.get('/api/me', (req, res) => res.json({ facility_id: req.facility, network_admin: !req.facility }));
 
@@ -105,11 +77,12 @@ app.get('/api/dashboard', async (req, res) => {
     if (cached && cached.until > Date.now()) {
       return res.json(cached.payload);
     }
-    const [medicines, inventory, forecasts, notifications] = await Promise.all([
+    const [medicines, inventory, forecasts, notifications, redist] = await Promise.all([
       db.getMedicines(),
       db.getInventory(),
       db.getForecasts(facilityFilter || undefined, undefined),
       db.getNotifications(),
+      loadRedistributionPlan(1),
     ]);
 
     const medMap = new Map(medicines.map((m) => [m.code, m]));
@@ -123,10 +96,11 @@ app.get('/api/dashboard', async (req, res) => {
     const stockByPair = new Map();
     let availableStock = 0;
     let expiringSoonCount = 0;
-    const expiryCutoff = new Date(Date.now() + config.expiryWarningDays * 86400000).toISOString().slice(0, 10);
+    const today = todayIso();
+    const expiryCutoff = cutoffIso(config.expiryWarningDays);
 
     for (const item of filteredInv) {
-      const qty = usableUnits(item, today());
+      const qty = usableUnits(item, today);
       availableStock += qty;
       stockByMed.set(item.medicine_id, (stockByMed.get(item.medicine_id) || 0) + qty);
       const pairKey = `${item.facility_id}::${item.medicine_id}`;
@@ -173,15 +147,7 @@ app.get('/api/dashboard', async (req, res) => {
 
     const facilities = Array.from(new Set(visible(req, inventory).map((i) => i.facility_id))).sort();
 
-    const { planning, quality } = buildPlanningAndQuality(filteredInv, forecasts, medMap);
-    const allForecasts = facilityFilter ? await db.getForecasts() : forecasts;
-    const redist = computeRedistributionPlan({
-      medicines,
-      inventory,
-      forecasts: allForecasts,
-      todayIso: today(),
-      expiryWarningDays: config.expiryWarningDays,
-    });
+    const { planning, quality } = buildPlanningAndQuality(filteredInv, forecasts, medMap, backtest);
     const scopedProposals = req.facility
       ? redist.proposals.filter((p) => p.from_facility === req.facility || p.to_facility === req.facility)
       : redist.proposals;
@@ -221,15 +187,15 @@ app.get('/api/inventory', async (req, res) => {
 
     const [medicines, inventory] = await Promise.all([db.getMedicines(), db.getInventory()]);
     const medMap = new Map(medicines.map((m) => [m.code, m]));
-    const todayIso = new Date().toISOString().slice(0, 10);
-    const expiryCutoff = new Date(Date.now() + config.expiryWarningDays * 86400000).toISOString().slice(0, 10);
+    const today = todayIso();
+    const expiryCutoff = cutoffIso(config.expiryWarningDays);
 
-    const totals = stockTotals(inventory, todayIso);
+    const totals = stockTotals(inventory, today);
     let rows = inventory.map((item) => {
       const med = medMap.get(item.medicine_id);
       const minLimit = Number(med?.min_stock_limit ?? 20);
       const isLowStock = totals.get(`${item.facility_id}::${item.medicine_id}`) < minLimit;
-      const isExpired = Boolean(item.expiry_date && item.expiry_date < todayIso);
+      const isExpired = Boolean(item.expiry_date && item.expiry_date < today);
       const isExpiringSoon = Boolean(item.expiry_date && item.expiry_date <= expiryCutoff);
       return {
         ...item,
@@ -264,8 +230,7 @@ app.get('/api/inventory', async (req, res) => {
     }
 
     const totalCount = rows.length;
-    const limit = Math.min(200, Math.max(1, Number(req.query.limit || 50)));
-    const offset = Math.max(0, Number(req.query.offset || 0));
+    const { limit, offset } = parsePagination(req.query);
     const paged = rows.slice(offset, offset + limit);
 
     const facilities = Array.from(new Set(visible(req, inventory).map((i) => i.facility_id))).sort();
@@ -274,6 +239,20 @@ app.get('/api/inventory', async (req, res) => {
     res.status(500).json({ error: err.message });
   }
 });
+
+async function monitorCommittedInventory() {
+  try {
+    return await runStockMonitor();
+  } catch (err) {
+    console.error('Stock monitor failed after inventory commit:', err.message);
+    return { created: [] };
+  }
+}
+
+function inventoryError(res, err) {
+  const status = { P0002: 404, '42501': 403, '23505': 409, '22003': 400, '22P02': 400 };
+  res.status(status[err.code] || 500).json({ error: err.message });
+}
 
 app.post('/api/inventory', async (req, res) => {
   try {
@@ -292,126 +271,93 @@ app.post('/api/inventory', async (req, res) => {
     if (!medicine_code || !medicine_name || !lot_number || quantity == null || !expiry_date) {
       return res.status(400).json({ error: 'medicine_code, medicine_name, lot_number, quantity, and expiry_date are required.' });
     }
+    const parsedQty = Number(quantity);
+    const parsedMinLimit = Number(min_stock_limit);
+    const expiryIso = String(expiry_date).slice(0, 10);
+    if (!Number.isSafeInteger(parsedQty) || parsedQty < 0 || parsedQty > 2147483647) {
+      return res.status(400).json({ error: 'quantity must be a non-negative integer.' });
+    }
+    if (!Number.isFinite(parsedMinLimit) || parsedMinLimit < 0 || parsedMinLimit > 2147483647) {
+      return res.status(400).json({ error: 'min_stock_limit must be a non-negative number.' });
+    }
+    if (!isValidIsoDate(expiryIso)) {
+      return res.status(400).json({ error: 'expiry_date must be a valid YYYY-MM-DD date.' });
+    }
 
-    if (req.facility && !(await db.getMedicines()).some(m => m.code === String(medicine_code).trim().toUpperCase())) return res.status(403).json({error:"New catalog items require a network administrator."});
-    if (!req.facility) await db.upsertMedicine({
-      code: String(medicine_code).trim().toUpperCase(),
-      name: String(medicine_name).trim(),
-      category: String(category).trim(),
-      unit: String(unit).trim(),
-      min_stock_limit: Number(min_stock_limit),
-    });
-
-    const created = await db.insertInventory({
-      facility_id: String(facility_id).trim(),
-      medicine_id: String(medicine_code).trim().toUpperCase(),
-      lot_number: String(lot_number).trim(),
-      quantity: Math.max(0, Number(quantity)),
-      expiry_date: String(expiry_date).slice(0, 10),
-    });
-
-    await db.insertTransaction({
-      facility_id: created.facility_id,
-      medicine_id: created.medicine_id,
-      inventory_id: created.id,
-      type: 'receipt',
-      quantity: created.quantity,
-      requested_qty: 0,
-      dispensed_qty: 0,
-      closing_stock: created.quantity,
-      reason: 'Initial batch created',
+    const created = await db.mutateInventory('create', null, req.facility, {
+      facility_id: String(facility_id).trim(), medicine_id: String(medicine_code).trim().toUpperCase(),
+      lot_number: String(lot_number).trim(), quantity: parsedQty, expiry_date: expiryIso,
+    }, req.facility ? null : {
+      name: String(medicine_name).trim(), category: String(category).trim(), unit: String(unit).trim(),
+      min_stock_limit: Math.trunc(parsedMinLimit),
     });
 
     invalidateCaches();
     forecastsDirty = true;
-    const monitorResult = await runStockMonitor();
+    const monitorResult = await monitorCommittedInventory();
     res.status(201).json({ item: created, newAlerts: visible(req, monitorResult.created) });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    inventoryError(res, err);
   }
 });
 
 app.put('/api/inventory/:id', async (req, res) => {
   try {
-    const existing = await db.getInventoryById(req.params.id);
-    if (!existing || (req.facility && existing.facility_id !== req.facility)) return res.status(404).json({ error: 'Inventory batch not found.' });
-
     const { medicine_name, category, min_stock_limit, quantity, expiry_date, lot_number } = req.body || {};
-
-    if (!req.facility && (medicine_name !== undefined || min_stock_limit !== undefined || category !== undefined)) {
-      const meds = await db.getMedicines();
-      const med = meds.find((m) => m.code === existing.medicine_id);
-      await db.upsertMedicine({
-        code: existing.medicine_id,
-        name: medicine_name ?? med?.name ?? existing.medicine_id,
-        category: category ?? med?.category ?? 'General',
-        unit: med?.unit ?? 'units',
-        min_stock_limit: min_stock_limit !== undefined ? Number(min_stock_limit) : med?.min_stock_limit ?? 20,
-      });
+    if (quantity !== undefined) {
+      const parsedQty = Number(quantity);
+      if (!Number.isSafeInteger(parsedQty) || parsedQty < 0 || parsedQty > 2147483647) {
+        return res.status(400).json({ error: 'quantity must be a non-negative integer.' });
+      }
+    }
+    if (min_stock_limit !== undefined) {
+      const parsedLimit = Number(min_stock_limit);
+      if (!Number.isFinite(parsedLimit) || parsedLimit < 0 || parsedLimit > 2147483647) {
+        return res.status(400).json({ error: 'min_stock_limit must be a non-negative number.' });
+      }
+    }
+    if (expiry_date !== undefined && !isValidIsoDate(String(expiry_date).slice(0, 10))) {
+      return res.status(400).json({ error: 'expiry_date must be a valid YYYY-MM-DD date.' });
     }
 
-    const nextQty = quantity !== undefined ? Math.max(0, Number(quantity)) : existing.quantity;
-    const updated = await db.updateInventory(req.params.id, {
-      quantity: nextQty,
-      expiry_date: expiry_date ? String(expiry_date).slice(0, 10) : existing.expiry_date,
-      lot_number: lot_number ? String(lot_number).trim() : existing.lot_number,
-    });
-
-    if (nextQty !== existing.quantity) {
-      await db.insertTransaction({
-        facility_id: updated.facility_id,
-        medicine_id: updated.medicine_id,
-        inventory_id: updated.id,
-        type: 'adjustment',
-        quantity: Math.abs(nextQty - existing.quantity),
-        requested_qty: nextQty < existing.quantity ? existing.quantity - nextQty : 0,
-        dispensed_qty: nextQty < existing.quantity ? existing.quantity - nextQty : 0,
-        closing_stock: nextQty,
-        reason: 'Manual inventory edit',
-      });
-    }
+    const patch = {};
+    if (quantity !== undefined) patch.quantity = Number(quantity);
+    if (expiry_date) patch.expiry_date = String(expiry_date).slice(0, 10);
+    if (lot_number) patch.lot_number = String(lot_number).trim();
+    const catalog = {};
+    if (medicine_name != null) catalog.name = medicine_name;
+    if (category != null) catalog.category = category;
+    if (min_stock_limit !== undefined) catalog.min_stock_limit = Math.trunc(Number(min_stock_limit));
+    const updated = await db.mutateInventory('edit', req.params.id, req.facility, patch,
+      !req.facility && Object.keys(catalog).length ? catalog : null);
 
     invalidateCaches();
     forecastsDirty = true;
-    const monitorResult = await runStockMonitor();
+    const monitorResult = await monitorCommittedInventory();
     res.json({ item: updated, newAlerts: visible(req, monitorResult.created) });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    inventoryError(res, err);
   }
 });
 
 app.post('/api/inventory/:id/adjust', async (req, res) => {
   try {
-    const existing = await db.getInventoryById(req.params.id);
-    if (!existing || (req.facility && existing.facility_id !== req.facility)) return res.status(404).json({ error: 'Inventory batch not found.' });
-
     const { type, quantity, reason = '' } = req.body || {};
     const delta = Number(quantity);
-    if (!['receipt', 'issue'].includes(type) || !Number.isFinite(delta) || delta <= 0) {
-      return res.status(400).json({ error: 'Valid type (receipt|issue) and positive quantity are required.' });
+    if (!['receipt', 'issue'].includes(type) || !Number.isSafeInteger(delta) || delta <= 0 || delta > 2147483647) {
+      return res.status(400).json({ error: 'Valid type (receipt|issue) and positive integer quantity within the database range are required.' });
     }
 
-    const nextQty = type === 'receipt' ? existing.quantity + delta : Math.max(0, existing.quantity - delta);
-    const updated = await db.updateInventory(req.params.id, { quantity: nextQty });
-
-    await db.insertTransaction({
-      facility_id: updated.facility_id,
-      medicine_id: updated.medicine_id,
-      inventory_id: updated.id,
-      type,
-      quantity: delta,
-      requested_qty: type === 'issue' ? delta : 0,
-      dispensed_qty: type === 'issue' ? Math.min(existing.quantity, delta) : 0,
-      closing_stock: nextQty,
-      reason: reason || (type === 'receipt' ? 'Stock receipt' : 'Dispensed / issued'),
+    const updated = await db.mutateInventory('adjust', req.params.id, req.facility, {
+      type, quantity: delta, reason: reason || (type === 'receipt' ? 'Stock receipt' : 'Dispensed / issued'),
     });
 
     invalidateCaches();
     forecastsDirty = true;
-    const monitorResult = await runStockMonitor();
+    const monitorResult = await monitorCommittedInventory();
     res.json({ item: updated, newAlerts: visible(req, monitorResult.created) });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    inventoryError(res, err);
   }
 });
 
@@ -434,23 +380,25 @@ app.get('/api/forecasting', async (req, res) => {
   try {
     const facilityId = String(req.query.facility_id || req.facility || 'F001');
     const medicineId = String(req.query.medicine_id || 'M001');
-    const horizon = Math.min(90, Math.max(1, Number(req.query.horizon || 14)));
+    const rawHorizon = Number(req.query.horizon ?? 14);
+    const horizon = Number.isFinite(rawHorizon) ? Math.min(90, Math.max(1, Math.trunc(rawHorizon))) : 14;
 
-    const [medicines, inventory, forecasts, allForecasts, history] = await Promise.all([
+    const [medicines, inventory, allForecasts, history] = await Promise.all([
       db.getMedicines(),
       db.getInventory(),
-      db.getForecasts(facilityId, medicineId),
       db.getForecasts(req.facility || undefined, undefined),
       db.getTransactions(facilityId, medicineId, 30),
     ]);
+    const forecasts = allForecasts.filter((f) => f.facility_id === facilityId && f.medicine_id === medicineId);
 
     const medMap = new Map(medicines.map((m) => [m.code, m]));
     const scopedInv = visible(req, inventory);
-    const { planning, quality } = buildPlanningAndQuality(scopedInv, allForecasts, medMap);
+    const { planning, quality } = buildPlanningAndQuality(scopedInv, allForecasts, medMap, backtest);
 
+    const today = todayIso();
     const currentStock = inventory
       .filter((i) => i.facility_id === facilityId && i.medicine_id === medicineId)
-      .reduce((sum, i) => sum + usableUnits(i, today()), 0);
+      .reduce((sum, i) => sum + usableUnits(i, today), 0);
 
     const sliced = forecasts.slice(0, horizon);
     const firstShortage = sliced.find((f) => f.stockout_predicted)?.forecast_date || null;
@@ -462,7 +410,7 @@ app.get('/api/forecasting', async (req, res) => {
       horizon,
       current_stock: currentStock,
       model_version: sliced[0]?.model_version || 'lightgbm-colab-v2',
-      as_of_date: sliced[0]?.as_of_date || new Date().toISOString().slice(0, 10),
+      as_of_date: sliced[0]?.as_of_date || today,
       first_shortage_on: firstShortage,
       predictions: sliced,
       history,
@@ -479,14 +427,19 @@ app.get('/api/forecasting', async (req, res) => {
 app.post('/api/forecasting/run', async (req, res) => {
   try {
     const { facility_id = req.facility || 'F001', medicine_id = 'M001', horizon = 14 } = req.body || {};
+    const parsedHorizon = Number(horizon);
+    if (!facility_id || !medicine_id || !Number.isInteger(parsedHorizon) || parsedHorizon < 1 || parsedHorizon > 90) {
+      return res.status(400).json({ error: 'Valid facility_id, medicine_id, and integer horizon (1..90) are required.' });
+    }
     const [inventory, history] = await Promise.all([
       db.getInventory(),
       db.getTransactions(facility_id, medicine_id, 45),
     ]);
 
+    const today = todayIso();
     const currentStock = inventory
       .filter((i) => i.facility_id === facility_id && i.medicine_id === medicine_id)
-      .reduce((sum, i) => sum + usableUnits(i,today()), 0);
+      .reduce((sum, i) => sum + usableUnits(i, today), 0);
 
     const mlHistory =
       history.length > 0
@@ -495,19 +448,15 @@ app.post('/api/forecasting/run', async (req, res) => {
             requested_qty: Number(h.requested_qty ?? h.quantity ?? 0),
             closing_stock: Number(h.closing_stock ?? currentStock),
           }))
-        : [{ date: new Date().toISOString().slice(0, 10), requested_qty: 5, closing_stock: currentStock }];
+        : [{ date: today, requested_qty: 5, closing_stock: currentStock }];
 
-    const mlHeaders = {
-      'Content-Type': 'application/json',
-      ...(config.mlServiceSecret ? { 'x-ml-secret': config.mlServiceSecret } : {}),
-    };
     const mlResponse = await fetch(`${config.mlServiceUrl}/predict`, {
       method: 'POST',
-      headers: mlHeaders,
+      headers: mlHeaders(config.mlServiceSecret),
       body: JSON.stringify({
         facility_id,
         medicine_id,
-        horizon: Number(horizon),
+        horizon: parsedHorizon,
         current_stock: currentStock,
         history: mlHistory,
       }),
@@ -519,7 +468,7 @@ app.post('/api/forecasting/run', async (req, res) => {
     }
 
     const mlResult = await mlResponse.json();
-    if (mlResult.predictions?.length !== Number(horizon) || new Set(mlResult.predictions.map(p=>p.forecast_date)).size !== Number(horizon)) throw new Error("Incomplete forecast series");
+    if (mlResult.predictions?.length !== parsedHorizon || new Set(mlResult.predictions.map(p=>p.forecast_date)).size !== parsedHorizon) throw new Error("Incomplete forecast series");
     const rowsToSave = mlResult.predictions.map((p) => ({
       facility_id,
       medicine_id,
@@ -559,8 +508,7 @@ app.get('/api/alerts', async (req, res) => {
       return true;
     });
 
-    const limit = Math.min(200, Math.max(1, Number(req.query.limit || 50)));
-    const offset = Math.max(0, Number(req.query.offset || 0));
+    const { limit, offset } = parsePagination(req.query);
     const paged = filtered.slice(offset, offset + limit);
 
     res.json({
@@ -577,10 +525,14 @@ app.get('/api/alerts', async (req, res) => {
 
 app.post('/api/alerts/:id/acknowledge', async (req, res) => {
   try {
-    if (!visible(req, await db.getNotifications()).some(n => n.id === req.params.id)) return res.sendStatus(404);
+    const notif = visible(req, await db.getNotifications()).find((n) => n.id === req.params.id);
+    if (!notif) return res.sendStatus(404);
+    if (notif.status === 'resolved') {
+      return res.status(409).json({ error: 'Resolved alerts cannot be acknowledged.' });
+    }
     const updated = await db.updateNotification(req.params.id, {
       status: 'acknowledged',
-      acknowledged_at: new Date().toISOString(),
+      acknowledged_at: notif.acknowledged_at || new Date().toISOString(),
     });
     invalidateCaches(true);
     res.json({ item: updated });
@@ -600,21 +552,6 @@ app.post('/api/alerts/check', async (req, res) => {
   }
 });
 
-function createRateLimiter(maxHits, windowMs, message) {
-  const hits = new Map();
-  return (req, res) => {
-    const ip = req.ip || 'local';
-    const now = Date.now();
-    const recent = (hits.get(ip) || []).filter((t) => now - t < windowMs);
-    if (recent.length >= maxHits) {
-      res.status(429).json({ error: message });
-      return false;
-    }
-    recent.push(now);
-    hits.set(ip, recent);
-    return true;
-  };
-}
 const checkEmailRateLimit = createRateLimiter(15, 60000, 'Too many email requests. Please wait a minute.');
 const checkExplainRateLimit = createRateLimiter(
   Number(process.env.EXPLAIN_RATE_LIMIT || 30),
@@ -736,7 +673,8 @@ async function runBackgroundForecastCycle() {
       db.getInventory(),
       db.getAllRecentTransactions(45),
     ]);
-    const pairs = stockTotals(inventory, today());
+    const today = todayIso();
+    const pairs = stockTotals(inventory, today);
 
     const txByPair = new Map();
     for (const t of allTx) {
@@ -756,7 +694,7 @@ async function runBackgroundForecastCycle() {
               requested_qty: Number(h.requested_qty ?? h.quantity ?? 0),
               closing_stock: Number(h.closing_stock ?? currentStock),
             }))
-          : [{ date: new Date().toISOString().slice(0, 10), requested_qty: 5, closing_stock: currentStock }];
+          : [{ date: today, requested_qty: 5, closing_stock: currentStock }];
 
       batchItems.push({ facility_id, medicine_id, horizon: 14, current_stock: currentStock, history: mlHistory });
     }
@@ -764,10 +702,7 @@ async function runBackgroundForecastCycle() {
     if (batchItems.length > 0) {
       const mlRes = await fetch(`${config.mlServiceUrl}/predict-batch`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(config.mlServiceSecret ? { 'x-ml-secret': config.mlServiceSecret } : {}),
-        },
+        headers: mlHeaders(config.mlServiceSecret),
         body: JSON.stringify({ items: batchItems }),
         signal: AbortSignal.timeout(15000),
       });
@@ -833,7 +768,7 @@ async function loadRedistributionPlan(transitDays) {
     inventory,
     forecasts,
     transactions,
-    todayIso: today(),
+    todayIso: todayIso(),
     expiryWarningDays: config.expiryWarningDays,
     transitDays,
   });
@@ -914,7 +849,7 @@ app.post('/api/redistribution/execute', async (req, res) => {
 });
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  app.listen(config.port, () => {
+  const httpServer = app.listen(config.port, () => {
     console.log(`MedGrid Express API listening on http://localhost:${config.port}`);
     console.log(`Database mode: ${isSupabaseConfigured ? 'Supabase PostgreSQL' : 'Local seeded store (consumption.csv)'}`);
     // Initial stock check & continuous background ML + monitoring loops
@@ -927,4 +862,11 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       void runBackgroundForecastCycle();
     }, 120000);
   });
+
+  const shutdown = () => {
+    flushLocalDb();
+    httpServer.close(() => process.exit(0));
+  };
+  process.on('SIGINT', shutdown);
+  process.on('SIGTERM', shutdown);
 }

@@ -7,6 +7,12 @@ const TYPE_LABELS = {
   expiring_soon: 'Upcoming Expiry Warning',
 };
 
+function sanitizeHeader(str) {
+  return String(str ?? '').replace(/[\r\n]+/g, ' ').trim();
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 function escapeHtml(str) {
   return String(str ?? '')
     .replaceAll('&', '&amp;')
@@ -17,7 +23,7 @@ function escapeHtml(str) {
 }
 
 export async function sendAlertEmail(notification, recipientOverride, customSubject, customMessage) {
-  const toEmail = (recipientOverride || config.brevoAlertRecipient || '').trim();
+  const toEmail = sanitizeHeader(recipientOverride || config.brevoAlertRecipient || '');
   if (!config.brevoApiKey || !toEmail) {
     return {
       sent: false,
@@ -26,6 +32,14 @@ export async function sendAlertEmail(notification, recipientOverride, customSubj
       reason: !config.brevoApiKey
         ? 'BREVO_API_KEY not configured on server'
         : 'No recipient email provided',
+    };
+  }
+  if (!EMAIL_RE.test(toEmail)) {
+    return {
+      sent: false,
+      status: 'failed',
+      providerId: null,
+      reason: 'Invalid recipient email address.',
     };
   }
 
@@ -52,7 +66,9 @@ export async function sendAlertEmail(notification, recipientOverride, customSubj
   const severity = (notification.severity || 'info').toUpperCase();
   const facility = notification.facility_id || 'Network';
   const medicine = notification.medicine_id || 'General';
-  const subject = customSubject?.trim() || `[MedGrid · ${severity}] ${subjectPrefix}: ${medicine} (${facility})`;
+  const subject = sanitizeHeader(customSubject) || `[MedGrid · ${severity}] ${subjectPrefix}: ${medicine} (${facility})`;
+  const senderName = sanitizeHeader(config.brevoSenderName);
+  const senderEmail = sanitizeHeader(config.brevoSenderEmail);
   const bodyText = customMessage?.trim() || (
     `Hello Team,\n\nAn automated MedGrid alert has been triggered.\n\n` +
     `• Alert Type: ${subjectPrefix}\n` +
@@ -113,7 +129,7 @@ export async function sendAlertEmail(notification, recipientOverride, customSubj
         },
       });
       const info = await transporter.sendMail({
-        from: `"${config.brevoSenderName}" <${config.brevoSenderEmail}>`,
+        from: `"${senderName}" <${senderEmail}>`,
         to: toEmail,
         subject,
         text: textContent,
@@ -135,8 +151,8 @@ export async function sendAlertEmail(notification, recipientOverride, customSubj
       },
       body: JSON.stringify({
         sender: {
-          name: config.brevoSenderName,
-          email: config.brevoSenderEmail,
+          name: senderName,
+          email: senderEmail,
         },
         to: [{ email: toEmail }],
         subject,

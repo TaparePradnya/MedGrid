@@ -7,7 +7,7 @@ function scenario(transitDays) {
   const forecasts = demand.map((quantity, index) => {
     const unmet = Math.max(0, quantity - stock);
     stock = Math.max(0, stock - quantity);
-    return { facility_id: 'A', medicine_id: 'X', forecast_date: '2026-01-0' + (index + 2),
+    return { facility_id: 'A', medicine_id: 'X', forecast_date: `2026-01-0${index + 2}`,
       predicted_demand: quantity, projected_unmet_demand: unmet, stockout_predicted: unmet > 0 };
   });
   const inventory = [['A', 5], ['B', 100]].map(([facility_id, quantity]) => ({

@@ -6,7 +6,7 @@ export function authenticate(client, allowDemo) {
     }
     try {
       let claims;
-      if (allowDemo && /^demo-(network|F00[1-5])$/.test(token)) {
+      if (!client && allowDemo && /^demo-(network|F00[1-5])$/.test(token)) {
         claims = { network_admin: token === 'demo-network', facility_id: token.slice(5) };
       } else if (client) {
         const { data, error } = await client.auth.getUser(token);

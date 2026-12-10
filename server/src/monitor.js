@@ -49,7 +49,8 @@ export async function runStockMonitor() {
 
     // 1. Aggregate stock per (facility_id, medicine_id) and check min_stock_limit
     const today = new Date();
-    const stockByPair = stockTotals(inventory,today.toISOString().slice(0,10));
+    const todayIso = today.toISOString().slice(0, 10);
+    const stockByPair = stockTotals(inventory, todayIso);
     const expiryCutoff = new Date(today.getTime() + config.expiryWarningDays * 86400000)
       .toISOString()
       .slice(0, 10);
@@ -61,7 +62,7 @@ export async function runStockMonitor() {
       if (Number(item.quantity) > 0 && item.expiry_date && item.expiry_date <= expiryCutoff) {
         const med = medMap.get(item.medicine_id);
         const dedupeKey = `expiring_soon:${item.facility_id}:${item.medicine_id}:${item.lot_number}`;
-        const isExpired = item.expiry_date < today.toISOString().slice(0, 10);
+        const isExpired = item.expiry_date < todayIso;
         alertPromises.push(
           triggerAlert({
             facility_id: item.facility_id,

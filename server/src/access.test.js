@@ -22,6 +22,7 @@ test('anonymous, disabled demo and foreign facilities are denied',async()=>{
 });
 test('hosted verification uses protected claims',async()=>{
   const client={auth:{getUser:async()=>({data:{user:{app_metadata:{facility_id:'F002'},user_metadata:{network_admin:true}}}})}};
+  assert.equal((await request('demo-network','F001',client)).status,403);
   assert.equal((await request('verified','F001',client)).status,403);
   assert.equal((await request('verified','F002',client)).status,200);
 });
