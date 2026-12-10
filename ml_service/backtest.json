@@ -38,6 +38,9 @@
       "baseline_mae": 3.288,
       "observations": 2800,
       "missed_shortages": 0,
+      "false_alarms": 0,
+      "matched_shortages": 320,
+      "stockout_date_mae_days": 0.241,
       "actual_shortages_no_receipts": 320
     },
     "14": {
@@ -45,6 +48,9 @@
       "baseline_mae": 3.283,
       "observations": 5600,
       "missed_shortages": 0,
+      "false_alarms": 0,
+      "matched_shortages": 320,
+      "stockout_date_mae_days": 0.241,
       "actual_shortages_no_receipts": 320
     },
     "30": {
@@ -52,6 +58,9 @@
       "baseline_mae": 3.288,
       "observations": 12000,
       "missed_shortages": 0,
+      "false_alarms": 0,
+      "matched_shortages": 320,
+      "stockout_date_mae_days": 0.241,
       "actual_shortages_no_receipts": 320
     }
   },

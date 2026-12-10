@@ -79,3 +79,28 @@ describe('redistribution engine', () => {
     assert.equal(plan.insights[0].action_type, 'procurement');
   });
 });
+
+it('reserves a bridge only for demand strictly before arrival', async () => {
+  const { transitDemo } = await import('./transit-demo.js');
+  assert.deepEqual(transitDemo.map(({ insight, proposal }) => [
+    insight.first_shortage_on, insight.uncovered_days, insight.bridge_qty,
+    proposal.recommended_qty, proposal.donor_stock_after, proposal.unmet_after
+  ]), [
+    ['2026-01-05', 0, 0, 13, 87, 0],
+    ['2026-01-05', 2, 4, 9, 91, 4]
+  ]);
+});
+
+it('allocates local demand once across two lots sharing an expiry', () => {
+  const inventory = [
+    ['A', 'A1', 1, '2027-01-01'], ['B', 'B1', 10, '2026-01-06'],
+    ['B', 'B2', 10, '2026-01-06'], ['B', 'B3', 100, '2027-01-01']
+  ].map(([facility_id, lot_number, quantity, expiry_date]) => ({facility_id, lot_number, quantity, expiry_date, medicine_id:'X'}));
+  const plan = computeRedistributionPlan({
+    todayIso:'2026-01-01', medicines:[{code:'X', min_stock_limit:15}], inventory,
+    forecasts:[{facility_id:'B', medicine_id:'X', forecast_date:'2026-01-02', predicted_demand:2}]
+  });
+  const second = plan.proposals.find(row => row.lot_number === 'B2');
+  assert.equal(second.expiry_waste_avoided, 4);
+  assert.equal(second.priority, 'high');
+});

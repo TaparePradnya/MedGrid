@@ -119,10 +119,12 @@ export function computeRedistributionPlan({
 
       // Identify expiring-soon units that exceed local demand before expiry
       let expiringRiskUnits = 0;
+      let allocatedDemand = 0;
       for (const lot of lots) {
         if (lot.expiry_date && lot.expiry_date <= expiryCutoff) {
           const daysLeft = Math.max(0, diffDays(todayIso, lot.expiry_date));
-          const localUseBeforeExpiry = Math.floor(avgDailyDemand * daysLeft);
+          const localUseBeforeExpiry = Math.max(0, Math.floor(avgDailyDemand * daysLeft) - allocatedDemand);
+          allocatedDemand += Math.min(lot.quantity, localUseBeforeExpiry);
           const wasteRisk = Math.max(0, lot.quantity - localUseBeforeExpiry);
           lot.wasteRisk = wasteRisk;
           expiringRiskUnits += wasteRisk;
@@ -143,7 +145,11 @@ export function computeRedistributionPlan({
         : 0;
       const surplusQty = Math.max(0, Math.floor(usableStock - safetyFloor));
 
+      const arrivalDate = addDays(todayIso, transitDays);
+      const uncovered = f14.filter(row => row.forecast_date < arrivalDate && row.projected_unmet_demand > 0);
+      const bridgeQty = Math.ceil(uncovered.reduce((sum, row) => sum + Number(row.projected_unmet_demand), 0));
       positions.push({
+        bridgeQty, uncoveredDays: uncovered.length, arrivalDate,
         facility_id: fac,
         usableStock,
         lots,
@@ -156,7 +162,7 @@ export function computeRedistributionPlan({
         safetyFloor,
         isDeficit,
         deficitQty,
-        remainingDeficit: deficitQty,
+        remainingDeficit: Math.max(0, deficitQty - bridgeQty),
         surplusQty,
         remainingSurplus: surplusQty,
         expiringRiskUnits,
@@ -202,8 +208,8 @@ export function computeRedistributionPlan({
           const donorAfter = donorBefore - sendQty;
           const recBefore = rec.usableStock + coveredByTransfers;
           const recAfter = recBefore + sendQty;
-          const unmetBefore = Math.round(Math.max(0, rec.totalUnmet - coveredByTransfers) * 10) / 10;
-          const unmetAfter = Math.round(Math.max(0, unmetBefore - sendQty) * 10) / 10;
+          const unmetBefore = Math.round(Math.max(Math.min(rec.bridgeQty, rec.totalUnmet), rec.totalUnmet - coveredByTransfers) * 10) / 10;
+          const unmetAfter = Math.round(Math.max(Math.min(rec.bridgeQty, rec.totalUnmet), unmetBefore - sendQty) * 10) / 10;
 
           const priority =
             rec.usableStock === 0 || (rec.daysToShortage !== null && rec.daysToShortage <= 4)
@@ -254,7 +260,7 @@ export function computeRedistributionPlan({
             expiry_waste_avoided: expirySaved,
             transit_days: transitDays,
             priority,
-            rationale,
+            rationale: rationale + (rec.bridgeQty ? ` Arrange ${rec.bridgeQty} bridge units for ${rec.uncoveredDays} days before arrival.` : ''),
           });
 
           lot.quantity -= sendQty;
@@ -310,7 +316,10 @@ export function computeRedistributionPlan({
         transferable_qty: coveredByTransfers,
         procurement_qty: Math.max(0, rec.deficitQty - coveredByTransfers),
         drivers,
-        recommended_action: recommendedAction,
+        arrival_date: rec.arrivalDate,
+        uncovered_days: rec.uncoveredDays,
+        bridge_qty: rec.bridgeQty,
+        recommended_action: recommendedAction + (rec.bridgeQty ? ` Secure ${rec.bridgeQty} of the procurement units before the transfer arrives on ${rec.arrivalDate}.` : ''),
       });
     }
   }

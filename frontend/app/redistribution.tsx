@@ -43,6 +43,13 @@ export function RedistributionView({
 
   return (
     <>
+      {data.transitDemo && <section className="glass-card">
+        <h2>Facility A and B · Medicine X simulation</h2>
+        <p>A has 5 units and first misses demand on day 4. B has 100 units. Deliveries arrive before daily consumption.</p>
+        {data.transitDemo.map((run: Row) => <p key={run.transitDays}><strong>Day {run.transitDays} arrival</strong> · Transfer {run.proposal.recommended_qty} units from B.
+          {' '}{run.insight.uncovered_days} uncovered days and {run.insight.bridge_qty} units needed before arrival. B retains {run.proposal.donor_stock_after} units.</p>)}
+      </section>}
+      {data.forecastTiming && <p>Forecast uncertainty · Across matched shortages in the 14-day simulation backtest, the predicted stockout date differed by {data.forecastTiming.stockout_date_mae_days} days on average. Individual facilities can differ more.</p>}
       <div className="kpi-grid">
         <div className="kpi-tile">
           <small>Transfer Proposals</small>

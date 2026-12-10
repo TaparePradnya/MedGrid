@@ -1,3 +1,4 @@
+import { transitDemo } from './transit-demo.js';
 import { explainInsight } from './briefing.js';
 import express from 'express';
 import { readFileSync } from 'node:fs';
@@ -875,6 +876,8 @@ app.get('/api/redistribution', async (req, res) => {
       insights,
       facilities,
       transit_days: transitDays,
+      transitDemo,
+      forecastTiming: backtest.horizons[14],
     });
   } catch (err) {
     res.status(500).json({ error: err.message });

@@ -62,23 +62,23 @@ export function Planning({
   }
 
   const arrival = Math.min(lead, s.days.length)
-  // Count stock surviving until delivery plus earlier-expiring units actually usable before expiry.
-  const lots = s.lots.map((l) => ({ ...l })).sort((a, b) => a.expiry.localeCompare(b.expiry))
-  let earlyUse = 0
-  for (const day of s.days.slice(0, arrival)) {
-    let need = day.demand
-    for (const l of lots) {
-      if (l.expiry < day.date) continue
-      const used = Math.min(l.quantity, need)
-      l.quantity -= used
-      need -= used
-      earlyUse += used
-    }
-  }
   const arrivalDate = s.days[arrival - 1].date
-  const supply = earlyUse + lots.reduce((n, l) => n + (l.expiry >= arrivalDate ? l.quantity : 0), 0)
-  const demand = s.days.slice(0, arrival).reduce((n, d) => n + d.demand, 0)
-  const order = Math.max(0, Math.ceil(demand + s.limit - supply))
+  const window = s.days.slice(0, arrival + 6)
+  const lots = s.lots.map(lot => ({ ...lot })).sort((a, b) => a.expiry.localeCompare(b.expiry))
+  let shortage = 0
+  for (const [index, day] of window.entries()) {
+    let need = day.demand
+    for (const lot of lots) {
+      if (lot.expiry < day.date) continue
+      const used = Math.min(lot.quantity, need)
+      lot.quantity -= used
+      need -= used
+    }
+    if (index + 1 >= arrival) shortage += need
+  }
+  const through = window[window.length - 1].date
+  const surviving = lots.reduce((n, lot) => n + (lot.expiry >= through ? lot.quantity : 0), 0)
+  const order = Math.max(0, Math.ceil(shortage + s.limit - surviving))
   const receipt = override ?? order
   const onTime = simulate(s, arrival, receipt)
   const late = simulate(s, arrival + delay, receipt)
@@ -143,7 +143,7 @@ export function Planning({
 
       <p style={{ margin: '12px 0' }}>
         Recommended purchase order: <strong>{order} units</strong> arriving by <strong>{arrivalDate}</strong>{' '}
-        (maintaining a {s.limit}-unit safety buffer).
+        to cover forecast demand through {through} with a {s.limit}-unit safety buffer.
       </p>
 
       <div className="table" style={{ marginTop: 8, boxShadow: 'none' }}>

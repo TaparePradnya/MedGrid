@@ -17,6 +17,8 @@ def evaluate():
     facilities = {}
     missed = {h:0 for h in errors}
     actual_shortages = {h:0 for h in errors}
+    false_alarms = {h: 0 for h in errors}
+    timing_errors = {h: [] for h in errors}
     for origin in origins:
         past = history[history.date <= origin]
         categories = {k: sorted(past[k].unique()) for k in IDS}
@@ -55,11 +57,18 @@ def evaluate():
                 absolute_error = abs(y[:h]-pred[:h])
                 values.extend(zip(absolute_error, abs(y[:h]-baselines[pair])))
                 facilities.setdefault(pair[0], {}).setdefault(h, []).extend(absolute_error)
+                observed = np.flatnonzero(np.cumsum(y[:h]) > openings.loc[pair])
+                predicted = np.flatnonzero(np.cumsum(pred[:h]) > openings.loc[pair])
+                false_alarms[h] += int(predicted.size > 0 and observed.size == 0)
+                if predicted.size and observed.size:
+                    timing_errors[h].append(abs(int(predicted[0]) - int(observed[0])))
                 if y[:h].sum() > openings.loc[pair]:
                     actual_shortages[h] += 1
                     missed[h] += int(pred[:h].sum() <= openings.loc[pair])
     result = {str(h):dict(mae=round(float(np.mean(v,axis=0)[0]),3),
                           baseline_mae=round(float(np.mean(v,axis=0)[1]),3), observations=len(v), missed_shortages=missed[h],
+                          false_alarms=false_alarms[h], matched_shortages=len(timing_errors[h]),
+                          stockout_date_mae_days=round(float(np.mean(timing_errors[h])), 3) if timing_errors[h] else None,
                           actual_shortages_no_receipts=actual_shortages[h])
               for h,v in errors.items()}
     (ROOT/"backtest.json").write_text(json.dumps(dict(origins=[str(d.date()) for d in origins],
